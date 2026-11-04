@@ -1,0 +1,15 @@
+# Kohakutou
+
+Ship a Ruby app as one fully static binary. A spike for now, not yet a gem.
+
+The idea comes from crate: compile Ruby statically, pack the code into a SQLite
+database, and boot from it. Kohakutou differs in how the code is loaded. There is
+no custom loader. The binary wraps libc's file calls so that `/__crate__/...` is a
+read-only filesystem backed by the database, so Ruby, C extensions and OpenSSL all
+see ordinary files.
+
+- `spike/stub.c`: boots Ruby from the database appended to the executable
+- `spike/cvfs.c`: the libc wrappers (`-Wl,--wrap=`) and the path index
+- `spike/build.sh`: compiles native gems statically and links the binary
+- `spike/pack.rb`: packs stdlib, gems and app into the database
+- `docker/`: the static musl Ruby image and the `FROM scratch` runtime image

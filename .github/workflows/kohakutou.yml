@@ -120,6 +120,13 @@ jobs:
           KOH_WORK: ${{ runner.temp }}/koh
         run: bash kohakutou/windows/build-ruby.sh
 
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kohakutou-windows-arm64-ruby-logs
+          path: ${{ runner.temp }}/koh/*.log
+          if-no-files-found: ignore
+
       - name: Build the binaries
         env:
           KOH_WORK: ${{ runner.temp }}/koh

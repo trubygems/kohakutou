@@ -4,7 +4,14 @@
 #
 # Every app gets its own link. A runtime's native code has to match the Ruby files packed with it:
 # an app whose closure has no json gem packs stdlib's json, so it needs stdlib's json extension too.
+#
+# Size options, 1 or 0:
+#   KOH_TRIM (default 1)  leave out docs, source maps and other files gems don't run
+#   KOH_Z    (default 1)  compress each packed file
+#   KOH_MIN  (default 0)  no CJK, EBCDIC, emoji or UTF8-MAC transcoders, nor rarely used stdlib extensions
+#   KOH_UPX  (default 0)  compress the runtime with UPX: smaller on disk, more memory
 set -e
+export KOH_TRIM=${KOH_TRIM-1} KOH_Z=${KOH_Z-1}
 export PATH=/opt/ruby/bin:$PATH
 RB=/b/ruby-4.0.9; cd $RB
 mkdir -p /w /tmp /out
@@ -32,7 +39,7 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
   ALLA=$(find ext -name '*.a' | sort | tr '\n' ' ')
   for g in $(ruby /spike/closure.rb /gems $(cat $2/koh.gems)); do
     [ -d /gems/gems/$g/ext ] || continue
-    for conf in $(find /gems/gems/$g/ext -name extconf.rb | grep -vE '/(ports|tmp)/'); do
+    for conf in $(find /gems/gems/$g/ext -name extconf.rb | grep -vE '/ext/.*/(ports|tmp)/'); do
       d=$(dirname $conf)
       # gem install left a Makefile configured with this gem's build options, so keep it.
       [ -f $d/Makefile ] || ( cd $d && ruby extconf.rb >/dev/null )
@@ -58,12 +65,21 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
   echo "gem libs:$GEMLIBS"
   printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void crate_register_static_exts(void){%s}\n' "$DECL" "$REG" > /w/static_exts.h
 
+  # Dropping these breaks encoding conversions and the extensions' requires, so an app opts in.
+  ENCINIT=enc/encinit.o
+  if [ "$KOH_MIN" = 1 ]; then
+    for e in objspace coverage pty continuation digest/bubblebabble digest/rmd160; do drop_stdlib_ext $e; done
+    sed -E '/init_trans\((big5|chinese|ebcdic|emoji[a-z0-9_]*|gb18030|gbk|iso2022|japanese[a-z_]*|korean|utf8_mac)\)/d' enc/encinit.c > /w/encinit_min.c
+    gcc -O2 $INC -Ienc -c /w/encinit_min.c -o /w/encinit_min.o
+    ENCINIT=/w/encinit_min.o
+  fi
   gcc -O2 $INC -c /w/extinit.c -o /w/extinit.o
   gcc -O2 $INC -c /spike/stub.c -o /w/stub.o
   gcc -static -O2 -Wl,--wrap=open,--wrap=openat,--wrap=close,--wrap=stat,--wrap=statx,--wrap=lstat,--wrap=fstatat,--wrap=access,--wrap=eaccess,--wrap=faccessat,--wrap=fopen,--wrap=realpath,--wrap=readlink,--wrap=chdir,--wrap=getcwd,--wrap=opendir,--wrap=fdopendir,--wrap=readdir,--wrap=closedir,--wrap=rewinddir,--wrap=dirfd -o /w/$1.runtime /w/extinit.o /w/stub.o /w/cvfs.o $ALLA \
-    -Wl,--start-group $EXTA $GEMLIBS -Wl,--end-group enc/encinit.o enc/libenc.a enc/libtrans.a libruby-static.a \
+    -Wl,--start-group $EXTA $GEMLIBS -Wl,--end-group $ENCINIT enc/libenc.a enc/libtrans.a libruby-static.a \
     -lssl -lcrypto -lyaml -lz -lsqlite3 $EXTRA -lpthread -lm
   strip /w/$1.runtime
+  if [ "$KOH_UPX" = 1 ]; then upx -q --best /w/$1.runtime >/dev/null; fi
 }
 
 for app in /apps/*/; do

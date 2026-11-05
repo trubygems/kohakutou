@@ -15,6 +15,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <zlib.h>
 #define ROOT "/__crate__"
 #define RL 10
 extern sqlite3 *crate_db;
@@ -70,7 +71,7 @@ void crate_vfs_index(void) {
   sqlite3_prepare_v2(crate_db, "select count(*) from files", -1, &q, 0); sqlite3_step(q); n = sqlite3_column_int64(q, 0); sqlite3_finalize(q);
   while (cap < n * 4) cap *= 2;
   tab = calloc(cap, sizeof(E)); tmask = cap - 1;
-  sqlite3_prepare_v2(crate_db, "select path, length(contents) from files", -1, &q, 0);
+  sqlite3_prepare_v2(crate_db, "select path, size from files", -1, &q, 0);
   while (sqlite3_step(q) == SQLITE_ROW) {
     const char *p = (const char *)sqlite3_column_text(q, 0); E *e = slot(p);
     e->p = strdup(p); e->k = 1; e->size = sqlite3_column_int64(q, 1);
@@ -94,6 +95,7 @@ static int kind(const char *key, long long *size) {
 static int vopen(const char *key, int flags) {
   long long sz = 0; int k = kind(key, &sz);
   if (!k) { errno = ENOENT; return -1; }
+  static int tr = -1; if (tr < 0) tr = !!getenv("KOH_TRACE"); if (tr && k == 1) dprintf(2, "VFSOPEN %s\n", key);
   if ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC))) { errno = EROFS; return -1; }
   if (k == 1 && (flags & O_DIRECTORY)) { errno = ENOTDIR; return -1; }
   int fd = memfd_create("crate", (flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
@@ -104,8 +106,10 @@ static int vopen(const char *key, int flags) {
   if (!q) sqlite3_prepare_v2(crate_db, "select contents from files where path=?", -1, &q, 0);
   sqlite3_bind_text(q, 1, key, -1, SQLITE_TRANSIENT);
   if (sqlite3_step(q) == SQLITE_ROW) {
-    const char *b = sqlite3_column_blob(q, 0); long n = sqlite3_column_bytes(q, 0);
+    const char *b = sqlite3_column_blob(q, 0); long n = sqlite3_column_bytes(q, 0); char *u = 0;
+    if (n != sz) { uLongf ul = sz; u = malloc(sz); if (uncompress((Bytef *)u, &ul, (const Bytef *)b, n) != Z_OK) { free(u); u = 0; n = 0; } else { b = u; n = sz; } }
     while (n > 0) { ssize_t w = write(fd, b, n); if (w <= 0) break; b += w; n -= w; }
+    free(u);
   }
   sqlite3_reset(q);
   pthread_mutex_unlock(&mu);

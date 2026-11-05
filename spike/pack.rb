@@ -1,5 +1,8 @@
 # usage: pack.rb out.db gem_home app_dir skip_file  -- packs stdlib, the app's gems and the app
-require 'rbconfig'; require 'find'; require 'fileutils'; require 'rubygems'
+require 'rbconfig'; require 'find'; require 'fileutils'; require 'rubygems'; require 'zlib'
+TRIM = ENV['KOH_TRIM'] == '1'; Z = ENV['KOH_Z'] == '1'
+TRIM_FILE = /\.(map|md|rdoc|ronn|scss|jar|java|gemspec)\z/; LICENCE = /licen[cs]e|copying/i
+TRIM_STD = %r{\Astdlib/(bundler(/|\.rb)|prism/translation)}; TRIM_SPEC = %w[bundler]
 out, gem_home, app, skip_file = ARGV
 skip = File.exist?(skip_file) ? File.readlines(skip_file, chomp: true) : []
 roots = File.read("#{app}/koh.gems").split
@@ -56,10 +59,21 @@ end
 
 tmp = "#{out}.lp"
 File.write(tmp, lp.uniq.join("\n"))
-sql = +"create table files(path text primary key, contents blob) without rowid;\nbegin;\n"
-files.each { |k, f| sql << "insert into files values('#{k.gsub("'", "''")}', readfile('#{f.gsub("'", "''")}'));\n" }
-sql << "insert into files values('__boot.rb', readfile('/spike/boot.rb'));\n"
-sql << "insert into files values('__load_path', readfile('#{tmp}'));\ncommit;\nvacuum;\n"
+files['__boot.rb'] = '/spike/boot.rb'; files['__load_path'] = tmp
+if TRIM
+  files.reject! { |k, _| k =~ TRIM_STD || (k.start_with?('gems/') && k =~ TRIM_FILE && File.basename(k) !~ LICENCE) || TRIM_SPEC.any? { |n| k.start_with?("specifications/#{n}-") } }
+end
+zdir = "#{out}.z"; FileUtils.rm_rf(zdir); FileUtils.mkdir_p(zdir)
+sql = +"create table files(path text primary key, size int, contents blob) without rowid;\nbegin;\n"
+files.each_with_index do |(k, f), i|
+  size = File.size(f); src = f
+  if Z && size > 0
+    z = Zlib.deflate(File.binread(f), 9)
+    if z.bytesize < size then src = "#{zdir}/#{i}"; File.binwrite(src, z) end
+  end
+  sql << "insert into files values('#{k.gsub("'", "''")}', #{size}, readfile('#{src.gsub("'", "''")}'));\n"
+end
+sql << "commit;\nvacuum;\n"
 File.write("#{out}.sql", sql)
 File.delete(out) if File.exist?(out)
 system("sqlite3 #{out} < #{out}.sql") or abort 'sqlite failed'

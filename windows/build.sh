@@ -10,6 +10,8 @@ M=$(cygpath -m "${KOH_WORK:-$HOME/koh}"); RB=$M/ruby-4.0.9
 export KOH_TRIM=${KOH_TRIM-1} KOH_Z=${KOH_Z-1}
 [ "${KOH_CA-1}" = 1 ] && export KOH_CA_FILE=$(cygpath -m $MINGW_PREFIX/etc/ssl/cert.pem)
 unset GEM_HOME GEM_PATH RUBYOPT RUBYLIB
+# A runner may point these at a file only its own shell can see; this MSYS2 has its own /tmp and its own CA bundle.
+unset SSL_CERT_FILE CURL_CA_BUNDLE
 export PATH=$(cygpath -u "$M")/ruby/bin:$PATH
 set -e
 W=$M/w; mkdir -p $W $M/out

@@ -11,6 +11,8 @@
 # runs from the source tree's bin/.
 M=$(cygpath -u "${KOH_WORK:-$HOME/koh}"); mkdir -p $M; cd $M
 unset GEM_HOME GEM_PATH RUBYOPT RUBYLIB
+# A runner may point these at a file only its own shell can see; this MSYS2 has its own /tmp and its own CA bundle.
+unset SSL_CERT_FILE CURL_CA_BUNDLE
 set -e
 # Every step logs to a file; on failure the tail goes to the CI log, as a bare `set -e` exit says nothing.
 fail() { tail -40 "$1"; echo "$2 failed"; exit 1; }

@@ -36,6 +36,9 @@ jobs:
           docker cp "koh-build$SUFFIX:/out/broker" out/broker
           docker cp "koh-build$SUFFIX:/out/client" out/client
 
+      - name: Measure the binaries
+        run: sh kohakutou/spike/sizes.sh "linux-${{ matrix.arch }}" out
+
       - name: Round trip
         run: |
           # In a job container the broker's published port isn't on localhost, so join its network.
@@ -74,6 +77,11 @@ jobs:
         env:
           KOH_WORK: ${{ runner.temp }}/koh
         run: sh kohakutou/macos/build.sh
+
+      - name: Measure the binaries
+        env:
+          KOH_WORK: ${{ runner.temp }}/koh
+        run: sh kohakutou/spike/sizes.sh macos-arm64 "$KOH_WORK/out"
 
       - name: Round trip
         env:
@@ -131,6 +139,11 @@ jobs:
         env:
           KOH_WORK: ${{ runner.temp }}/koh
         run: bash kohakutou/windows/build.sh
+
+      - name: Measure the binaries
+        env:
+          KOH_WORK: ${{ runner.temp }}/koh
+        run: sh kohakutou/spike/sizes.sh windows-arm64 "$(cygpath -u "$KOH_WORK")/out"
 
       - name: Round trip
         env:

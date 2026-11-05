@@ -98,6 +98,19 @@ expect_ok "matrix page renders" html_has "/matrix/provider/$PROVIDER/consumer/$C
 expect_ok "HAL browser is served from the packed gem" html_has /hal-browser/browser.html 'HAL'
 expect_ok "stylesheet is served from the packed gem" curl -fs -o /dev/null $HOST/stylesheets/pact.css
 
+# A browser refuses assets from another host under the broker's CSP, so they must follow the request's.
+assets_load() {
+  local page refs=0 ref
+  page=$(curl -fs -H 'Accept: text/html' $HOST/) || return 1
+  for ref in $(echo "$page" | grep -oE "(href|src)='[^']*\.(css|js)[^']*'" | cut -d"'" -f2); do
+    case "$ref" in http*) echo "absolute asset link: $ref"; return 1 ;; esac
+    curl -fs -o /dev/null "$HOST$ref" || { echo "failed: $ref"; return 1; }
+    refs=$((refs + 1))
+  done
+  echo "$refs assets"; [ $refs -gt 0 ]
+}
+expect_ok "index page assets load from the requested host" assets_load
+
 echo "      broker memory: $(docker stats --no-stream --format '{{.MemUsage}}' $BROKER)"
 
 docker rm -f $BROKER >/dev/null

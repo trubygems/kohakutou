@@ -7,7 +7,8 @@ require 'pact_broker'
 database = ENV.fetch('PACT_BROKER_DATABASE_NAME', 'pact_broker.sqlite3')
 
 app = PactBroker::App.new do |config|
-  config.base_urls = ENV.fetch('PACT_BROKER_BASE_URLS', 'http://localhost:9292')
+  # Left unset, pages link their assets relative to the host they were requested on.
+  config.base_urls = ENV['PACT_BROKER_BASE_URLS'] if ENV['PACT_BROKER_BASE_URLS']
   config.log_stream = 'stdout'
   config.auto_migrate_db = true
   config.auto_migrate_db_data = true

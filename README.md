@@ -15,3 +15,5 @@ see ordinary files.
 - `docker/`: the static musl Ruby image and the `FROM scratch` runtime image
 - `macos/`: the same spike as a native macOS build, which has no `--wrap` and embeds
   the database in a signed Mach-O section. See its build script for what differs.
+- `windows/`: the same spike as a native arm64 Windows build, which wraps kernel32 imports
+  rather than libc and embeds the database in a PE section. HTTPS has no CA roots yet.

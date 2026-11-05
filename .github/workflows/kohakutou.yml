@@ -54,3 +54,86 @@ jobs:
         run: |
           docker rm -f "koh-build$SUFFIX" >/dev/null 2>&1 || true
           docker image rm -f "koh-broker$SUFFIX" "koh-client$SUFFIX" >/dev/null 2>&1 || true
+
+  macos:
+    name: macos-arm64
+    runs-on: macos-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the libraries
+        run: brew install openssl@3 sqlite libyaml zlib
+
+      - name: Build Ruby
+        env:
+          KOH_WORK: ${{ runner.temp }}/koh
+        run: sh kohakutou/macos/build-ruby.sh
+
+      - name: Build the binaries
+        env:
+          KOH_WORK: ${{ runner.temp }}/koh
+        run: sh kohakutou/macos/build.sh
+
+      - name: Round trip
+        env:
+          KOH_WORK: ${{ runner.temp }}/koh
+        run: bash kohakutou/macos/roundtrip.sh "$KOH_WORK/out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kohakutou-pact-broker-macos-arm64
+          path: ${{ runner.temp }}/koh/out/
+          if-no-files-found: error
+
+  windows:
+    name: windows-arm64
+    runs-on: windows-11-arm
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANGARM64
+          update: true
+          install: >-
+            make tar patch diffutils perl gzip
+            mingw-w64-clang-aarch64-clang
+            mingw-w64-clang-aarch64-lld
+            mingw-w64-clang-aarch64-llvm
+            mingw-w64-clang-aarch64-openssl
+            mingw-w64-clang-aarch64-zlib
+            mingw-w64-clang-aarch64-libyaml
+            mingw-w64-clang-aarch64-sqlite3
+            mingw-w64-clang-aarch64-libffi
+            mingw-w64-clang-aarch64-gmp
+            mingw-w64-clang-aarch64-pkgconf
+            mingw-w64-clang-aarch64-libxml2
+            mingw-w64-clang-aarch64-libxslt
+
+      - name: Build Ruby
+        env:
+          KOH_WORK: ${{ runner.temp }}/koh
+        run: bash kohakutou/windows/build-ruby.sh
+
+      - name: Build the binaries
+        env:
+          KOH_WORK: ${{ runner.temp }}/koh
+        run: bash kohakutou/windows/build.sh
+
+      - name: Round trip
+        env:
+          KOH_WORK: ${{ runner.temp }}/koh
+        run: |
+          K=$(cygpath -u "$KOH_WORK")
+          RUBY=$K/ruby/bin/ruby bash kohakutou/windows/roundtrip.sh "$K/out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kohakutou-pact-broker-windows-arm64
+          path: ${{ runner.temp }}/koh/out/
+          if-no-files-found: error

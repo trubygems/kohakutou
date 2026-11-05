@@ -1,0 +1,2 @@
+# Git on Windows may check text out as CRLF, which MSYS bash can't run.
+* -text

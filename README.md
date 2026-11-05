@@ -13,3 +13,5 @@ see ordinary files.
 - `spike/build.sh`: compiles native gems statically and links the binary
 - `spike/pack.rb`: packs stdlib, gems and app into the database
 - `docker/`: the static musl Ruby image and the `FROM scratch` runtime image
+- `macos/`: the same spike as a native macOS build, which has no `--wrap` and embeds
+  the database in a signed Mach-O section. See its build script for what differs.

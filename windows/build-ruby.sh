@@ -6,7 +6,7 @@
 # - ruby.exp's rule needs dllwrap, which LLVM doesn't have, and a static link doesn't use the file.
 # - clang rejects a redeclaration in ext/digest/digest.c.
 # - Bundled gems link the import library of a shared Ruby, even when Ruby is static. It can be made
-#   from ruby.exe once that exists, so the first make fails at the gems, and the second finishes.
+#   from the static library, so the first make fails at the gems, and the second finishes.
 # make install then stops unpacking bundled gems. Ruby and stdlib are installed by then, and gem
 # runs from the source tree's bin/.
 M=$(cygpath -u "${KOH_WORK:-$HOME/koh}"); mkdir -p $M; cd $M
@@ -24,7 +24,6 @@ perl -0pi -e 's/^(\$\(RUBY_EXP\):.*\n)(\t.*\n)+/$1\t\@echo | \$(CC) -xc -c - -o 
 perl -pi -e 's/^RUBY_FUNC_EXPORTED VALUE$/VALUE/' ext/digest/digest.c
 echo "make (first pass)"
 make -j8 > ../make1.log 2>&1 || true
-[ -f ruby.exe ] || { tail -30 ../make1.log; echo "no ruby.exe"; exit 1; }
 N=aarch64-ucrt-ruby400
 make $N.def >> ../make1.log 2>&1 || fail ../make1.log "make $N.def"
 llvm-dlltool -m arm64 -D ruby.exe -d $N.def -l lib$N.a

@@ -11,8 +11,9 @@
 # - The dlopen table (see ../spike/cdl.c) reaches only the gems: they are merged with it in one object
 #   that hides it, as ld64 has no --wrap and the VFS needs the real dlsym.
 #
-# Takes KOH_TRIM and KOH_Z as ../spike/build.sh does, and APPS, default "client broker pactffi".
-HERE=$(cd "$(dirname "$0")" && pwd); S=$HERE/../spike; A=$HERE/../examples/pact_broker
+# Takes KOH_TRIM and KOH_Z as ../spike/build.sh does, and APPS, default "client broker pactffi", from
+# KOH_APPS, default ../examples/pact_broker.
+HERE=$(cd "$(dirname "$0")" && pwd); S=$HERE/../spike; A=${KOH_APPS:-$HERE/../examples/pact_broker}
 M=${KOH_WORK:-$HOME/.cache/kohakutou/macos}; D=$M/deps; RB=$M/ruby-4.0.9
 export KOH_TRIM=${KOH_TRIM-1} KOH_Z=${KOH_Z-1}
 [ "${KOH_CA-1}" = 1 ] && export KOH_CA_FILE=/etc/ssl/cert.pem

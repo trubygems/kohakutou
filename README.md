@@ -25,6 +25,10 @@ in. `dlopen` and `dlsym` then answer from a generated table, so the gem is uncha
 `spike/cdl.c` and `examples/pact_broker/pactffi`, which runs a whole contract test in a
 `FROM scratch` image through pact-ffi.
 
+[`examples/`](examples/README.md) has an app for each kind of dependency, from no gems to Rails and
+Postgres, and [`test/`](test/README.md) runs them. [`compare/`](compare/README.md) packages the same apps
+with other Ruby packagers.
+
 The CA bundle of the build machine is packed, and `SSL_CERT_FILE` points at it unless already
 set, so HTTPS works anywhere. `KOH_CA=0` leaves it out. The bundle dates from the build, and a
 process the binary spawns inherits a path only Kohakutou binaries can read.

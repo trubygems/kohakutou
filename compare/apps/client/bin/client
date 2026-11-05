@@ -1,0 +1,4 @@
+#!/usr/bin/env ruby
+# The same app as examples/pact_broker/client.
+require 'pact_broker/client/cli/broker'
+PactBroker::Client::CLI::Broker.start

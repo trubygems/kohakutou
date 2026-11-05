@@ -1,0 +1,6 @@
+#!/usr/bin/env ruby
+# The same app as examples/pact_broker/broker, for packagers that keep real paths.
+require 'puma/cli'
+port = ENV.fetch('PORT', '9292')
+Puma::CLI.new(['--bind', "tcp://0.0.0.0:#{port}", '--threads', '0:8', '--environment', 'production',
+               File.expand_path('../config.ru', __dir__), *ARGV]).run

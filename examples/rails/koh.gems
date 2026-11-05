@@ -1,0 +1,5 @@
+railties
+activerecord
+actionpack
+sqlite3
+tzinfo-data

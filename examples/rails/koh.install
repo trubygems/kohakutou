@@ -1,0 +1,6 @@
+--force nokogiri -v 1.19.7 -- --disable-clean
+sqlite3 -v 2.10.2 -- --enable-system-libraries
+railties -v 8.1.4.1
+activerecord -v 8.1.4.1
+actionpack -v 8.1.4.1
+tzinfo-data -v 1.2026.6

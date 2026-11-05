@@ -261,6 +261,7 @@ runner and the `tr-test` VM (attempts 259 and 263–267), and never on `win11` c
 - Thor shows `main.rb` as the program name.
 - `client` carries `rbs` and `erb` that it probably doesn't need.
 - `fiddle` is excluded from Ruby's build on every platform, so gems that need it won't load.
+- Reading a directory with `File.read` doesn't fail with `EISDIR` as it would on a real filesystem.
 - Directory calls like `mkdir` pass through to the OS. Under `/__crate__` they fail with `EROFS` on
   Linux and macOS and a denied error on Windows, rather than through a deliberate rule in the VFS.
 
@@ -287,7 +288,8 @@ runner and the `tr-test` VM (attempts 259 and 263–267), and never on `win11` c
 
 **Untested**
 
-- `pg` and `mysql2`. The question about Postgres is still open: static libpq hasn't been attempted.
+- `mysql2`. `pg` works on Linux with Alpine's static libpq, tested with password authentication and no
+  TLS, but hasn't been built on macOS or Windows.
 - Any gem whose library exists only as a shared build. These need a static build, or an
   extract-at-runtime fallback that doesn't exist yet.
 - Load: all timings and memory figures come from single runs, not from a load test.
@@ -308,16 +310,27 @@ which is the level to reach.
 | **macOS x86-64** | Yes | Not built |
 | **Windows x86-64** | Yes (10+) | Not built |
 | **Windows arm64** | Yes (11, Ruby 3.4+) | Yes, on one OS version |
-| **Native gems** | About 45 prebuilt | Whatever an app needs, tested with nokogiri, puma, sqlite3 and json among others |
+| **Native gems** | About 45 prebuilt | Whatever an app needs, tested with nokogiri, puma, sqlite3, pg and json among others |
 | **Packaging tool** | `truby` gem, `truby.yml` | Shell scripts and `koh.gems` |
 | **Reading the lockfile** | Yes, per platform | No |
 | **Runtime variants** | Slim and full | Size settings at build time |
 | **Releases** | Tagged per Ruby, revision, platform and arch, with `manifest.json` and `SHA256SUMS` | CI artifacts only |
 | **Install** | `cli.sh`, GitHub Action, Docker | None |
-| **Docs and examples** | Using, tutorial, reducing size, building, examples repo | This report and the README |
+| **Docs and examples** | Using, tutorial, reducing size, building, examples repo | This report, the README and `examples/` |
 | **Output** | Directory tree or `.tar.gz` | One executable |
 | **Start without unpacking** | No | Yes |
 | **Runs in `FROM scratch`** | Not its purpose | Yes |
+
+## Compared with other packagers
+
+[`compare/`](../compare/README.md) packages the same broker and client with traveling-ruby, Ocran, Tebako
+v1 and v2, Kompo, CosmoRuby and ruby-packer, and runs the same checks on each, on Linux arm64.
+
+## Tests and examples
+
+[`test/`](../test/README.md) runs 12 apps, four prebuilt-runtime cases and a TLS check in `FROM scratch`
+images. [`examples/`](../examples/README.md) has an app for each kind of dependency, including Rails and
+Postgres.
 
 ## Todo
 
@@ -327,8 +340,10 @@ Small jobs that make the existing results more trustworthy.
 
 - [ ] Run `experiments/unseen.sh` in CI. It's Docker-based, so Linux only until it's ported.
 - [ ] Add native x86-64 Linux, as it has only run under emulation.
-- [ ] Try `pg` with static libpq, since Postgres is the obvious next question.
-- [ ] Make `mkdir`, `rmdir`, `unlink` and `rename` return `EROFS` from the VFS deliberately.
+- [x] Try `pg` with static libpq. It works on Linux, see [`examples/pg`](../examples/pg).
+- [ ] Make `mkdir`, `rmdir`, `unlink` and `rename` return `EROFS` from the VFS deliberately, and reading a
+      directory return `EISDIR`.
+- [ ] Run `test/` on macOS and Windows. `run.sh` is Docker-based, and macOS has only been compared by hand.
 - [ ] Lock the directory registry and decide what happens at the fixed VFS limits.
 - [ ] Fix `RbConfig.ruby`, the `GEM_PATH` leak and the Thor program name.
 - [ ] Adopt LTO and custom OpenSSL behind a setting, on Linux first, with `experiments/tls.rb` as a
@@ -336,11 +351,23 @@ Small jobs that make the existing results more trustworthy.
 - [ ] Exercise a Rust panic through FFI on Windows.
 - [ ] Run a basic load test on the broker, so the performance figures are more than single runs.
 
-Open decisions:
+Decisions:
 
-- [ ] Whether static-only is acceptable, or whether a shared-library extraction fallback is needed.
-      Everything about gem coverage below depends on this.
-- [ ] Whether per-app linking stays, or whether a prebuilt runtime is worth its version conflicts.
+- **Static first, with extraction as a fallback.** Try to support both. Static stays the default, and only
+  a library with no static build gets unpacked at runtime, one library rather than the whole app, since
+  [Ocran's and Tebako's numbers](../compare/README.md) show what unpacking everything costs. Not started.
+  A fully static musl binary can't `dlopen` at all, so Linux needs a second, dynamic-capable runtime for
+  apps that use this. macOS and Windows can load a library from a temporary file.
+- **Both a prebuilt runtime and per-app linking.** Apps with no native code of their own should package
+  without a compiler, on a prebuilt runtime. Anything else links its own. `test/` already shows the
+  first half: `cli` and `stdlib` pass on a runtime linked for a different app, at the same size as
+  their own links, because every link carries Ruby's extensions anyway.
+
+  The risk is a version mismatch, and `test/` shows that too. `json-gem-prebuilt` crashes while loading
+  and `cext-prebuilt` can't find its extension. So packaging has to refuse an app, or fall back to a
+  link, when a gem has an extension the runtime lacks, or replaces one of Ruby's own at another version.
+  `truby check` does this well, and is the model to copy. `pact_broker` would need the link, as it requires
+  a newer json than Ruby's.
 
 In jitea, which this spike didn't change:
 
@@ -362,6 +389,8 @@ effort, not an estimate.
       size settings.
 - [ ] Merge what the three `cvfs.c` and `stub.c` copies have in common.
 - [ ] Fail clearly when a gem has no static build, naming the gem and what to do.
+- [ ] Package from a prebuilt runtime without a compiler, with the check described under Decisions. The
+      packer also needs Ruby to run, so it has to ship in the tool.
 
 **2. Complete the platform matrix** (medium)
 
@@ -379,7 +408,7 @@ effort, not an estimate.
       ones are likely `pg` (libpq), `mysql2`, `charlock_holmes` (ICU, which is large) and `rugged`.
 - [ ] A per-gem CI job that loads each extension and exercises it.
 - [ ] Cache prebuilt static libraries, so packaging doesn't need a compiler for every gem.
-- [ ] Depending on the decision above, the shared-library extraction fallback.
+- [ ] The shared-library extraction fallback, per the decision above.
 
 **4. Releases and distribution** (medium)
 

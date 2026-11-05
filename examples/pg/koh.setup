@@ -1,0 +1,2 @@
+# libpq's static build comes with Alpine's development package.
+apk add --no-cache postgresql17-dev

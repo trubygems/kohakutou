@@ -1,0 +1,13 @@
+{
+ "name": "tebako1",
+ "passed": 39,
+ "failed": 0,
+ "failures": [],
+ "first_start_ms": 6194.0,
+ "restart_ms": 1303.0,
+ "client_cold_ms": 131.0,
+ "client_ms": 125.0,
+ "broker_rss_mb": 261.0,
+ "tmp_mb": 12.2,
+ "home_mb": 0.0
+}

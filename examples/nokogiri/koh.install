@@ -1,0 +1,1 @@
+--force nokogiri -v 1.19.7 -- --disable-clean

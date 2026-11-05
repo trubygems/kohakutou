@@ -1,0 +1,1 @@
+-e POSTGRES_PASSWORD=example postgres:17-alpine

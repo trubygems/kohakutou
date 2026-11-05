@@ -1,0 +1,9 @@
+source 'https://rubygems.org'
+gem 'pact_broker', '2.122.0'
+# pact_broker requires padrino-core but declares it only in its own Gemfile, as a pre-release.
+gem 'padrino-core', '0.16.0.pre4'
+gem 'puma', '8.0.2'
+gem 'sqlite3', '2.10.2'
+gem 'nokogiri', '1.19.7'
+# Tools that run without Bundler end up loading webmachine's webrick adapter, and webrick left Ruby in 3.0.
+gem 'webrick'

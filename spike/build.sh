@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs inside the Ruby image. Gems are in /gems, apps in /apps/<name>, binaries go to /out/<name>.
 # Each app lists its root gems in /apps/<name>/koh.gems, and any static libraries to answer dlopen
-# with in koh.static, see dltable.rb. These live in $KOH_LIBDIR, default /gems/static-libs.
+# with in koh.static, see dltable.rb. These live in $KOH_LIBDIR, default /gems/static-libs. Extra link
+# flags for a gem's static library go in koh.libs.
 #
 # Every app gets its own link. A runtime's native code has to match the Ruby files packed with it:
 # an app whose closure has no json gem packs stdlib's json, so it needs stdlib's json extension too.
@@ -67,6 +68,8 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
       echo "static ext: $F"
     done
   done
+  # A static library's own dependencies aren't in the gem's Makefile, so an app lists them in koh.libs.
+  [ ! -f $2/koh.libs ] || GEMLIBS="$GEMLIBS $(cat $2/koh.libs)"
   echo "gem libs:$GEMLIBS"
   printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void crate_register_static_exts(void){%s}\n' "$DECL" "$REG" > /w/static_exts.h
 

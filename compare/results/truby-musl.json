@@ -1,0 +1,13 @@
+{
+ "name": "truby-musl",
+ "passed": 39,
+ "failed": 0,
+ "failures": [],
+ "first_start_ms": 5591.0,
+ "restart_ms": 577.0,
+ "client_cold_ms": 165.0,
+ "client_ms": 129.0,
+ "broker_rss_mb": 108.0,
+ "tmp_mb": 0.0,
+ "home_mb": 0.0
+}

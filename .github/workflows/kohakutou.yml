@@ -53,6 +53,11 @@ jobs:
           printf "FROM scratch\nCOPY pactffi broker client /bin/\nENTRYPOINT [\"/bin/pactffi\"]\n" | docker build --platform "$PLATFORM" -f - -t "koh-pactffi$SUFFIX" out
           docker run --rm --platform "$PLATFORM" --tmpfs /tmp "koh-pactffi$SUFFIX" roundtrip /bin
 
+      - name: Examples and tests
+        run: |
+          SUFFIX="$SUFFIX" kohakutou/test/build.sh test-out
+          SUFFIX="$SUFFIX" kohakutou/test/run.sh test-out
+
       - uses: actions/upload-artifact@v4
         with:
           name: kohakutou-pact-broker-linux-${{ matrix.arch }}

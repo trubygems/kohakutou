@@ -1,0 +1,13 @@
+{
+ "name": "ocran",
+ "passed": 39,
+ "failed": 0,
+ "failures": [],
+ "first_start_ms": 4681.0,
+ "restart_ms": 1974.0,
+ "client_cold_ms": 1314.0,
+ "client_ms": 1316.0,
+ "broker_rss_mb": 106.0,
+ "tmp_mb": 112.8,
+ "home_mb": 0.0
+}

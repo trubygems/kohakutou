@@ -1,0 +1,13 @@
+{
+ "name": "kohakutou",
+ "passed": 39,
+ "failed": 0,
+ "failures": [],
+ "first_start_ms": 5590.0,
+ "restart_ms": 513.0,
+ "client_cold_ms": 100.0,
+ "client_ms": 59.0,
+ "broker_rss_mb": 108.0,
+ "tmp_mb": 0.0,
+ "home_mb": 0.0
+}

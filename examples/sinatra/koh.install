@@ -1,0 +1,2 @@
+sinatra -v 4.2.1
+puma -v 8.0.2

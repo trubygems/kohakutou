@@ -1,0 +1,13 @@
+{
+ "name": "truby",
+ "passed": 39,
+ "failed": 0,
+ "failures": [],
+ "first_start_ms": 2668.0,
+ "restart_ms": 587.0,
+ "client_cold_ms": 136.0,
+ "client_ms": 128.0,
+ "broker_rss_mb": 117.0,
+ "tmp_mb": 0.0,
+ "home_mb": 0.0
+}

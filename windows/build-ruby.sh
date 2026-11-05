@@ -18,7 +18,7 @@ fail() { tail -40 "$1"; echo "$2 failed"; exit 1; }
 # and print a line every minute so a long step is told from a dead one.
 STEP=start
 trap 'rc=$?; kill $HB 2>/dev/null; [ $rc -eq 0 ] || { echo "exit $rc during: $STEP"; L=$(ls -t $M/*.log 2>/dev/null | head -1); [ -z "$L" ] || tail -40 "$L"; }' EXIT
-while sleep 60; do echo "[$(date +%T)] still running: $STEP"; done & HB=$!
+while sleep 60; do echo "[$(date +%T)] still running, newest log: $(ls -t $M/*.log 2>/dev/null | head -1)"; done & HB=$!
 echo "building in $M"
 [ -d ruby-4.0.9 ] || { curl -fsSL https://cache.ruby-lang.org/pub/ruby/4.0/ruby-4.0.9.tar.gz -o r.tgz; tar xzf r.tgz --exclude='*/test/*'; }
 cd ruby-4.0.9

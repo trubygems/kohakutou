@@ -120,7 +120,9 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: CLANGARM64
-          update: true
+          # update: true runs taskkill on everything that loads msys-2.0.dll. That includes the shell a runner was
+          # started from over ssh (Git for Windows' sh), and every process the runner starts after that exits 0xC0000142.
+          update: false
           install: >-
             make tar patch diffutils perl gzip curl
             mingw-w64-clang-aarch64-ca-certificates
@@ -129,6 +131,7 @@ jobs:
             mingw-w64-clang-aarch64-llvm
             mingw-w64-clang-aarch64-openssl
             mingw-w64-clang-aarch64-zlib
+            mingw-w64-clang-aarch64-xz
             mingw-w64-clang-aarch64-libyaml
             mingw-w64-clang-aarch64-sqlite3
             mingw-w64-clang-aarch64-libffi

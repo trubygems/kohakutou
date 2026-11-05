@@ -1,30 +1,79 @@
 #!/bin/sh
-# Runs inside crate-spike-ruby. Gems installed earlier in /gems; artefacts to /out.
+# Runs inside the Ruby image. Gems are in /gems, apps in /apps/<name>, binaries go to /out/<name>.
+# Each app lists its root gems in /apps/<name>/koh.gems.
+#
+# Every app gets its own link. A runtime's native code has to match the Ruby files packed with it:
+# an app whose closure has no json gem packs stdlib's json, so it needs stdlib's json extension too.
 set -e
 export PATH=/opt/ruby/bin:$PATH
 RB=/b/ruby-4.0.9; cd $RB
-mkdir -p /w /tmp; : > /w/static_exts.h; EXTA=""; REG=""; DECL=""
-# Compile each native gem's extension to a static archive, read its name from its Makefile.
-for conf in $(find /gems/gems -path '*/ext/*' -name extconf.rb | grep -vE "/(json|prism)-"); do
-  d=$(dirname $conf); ( cd $d && ruby extconf.rb >/dev/null && make -j8 >/w/make.log 2>&1 || true )
-  T=$(sed -n 's/^TARGET = //p' $d/Makefile); P=$(sed -n 's#^target_prefix = /\{0,1\}##p' $d/Makefile)
-  OBJS=$(find $d -name '*.o'); [ -n "$OBJS" ] || { echo "no objects for $d"; continue; }
-  ar rcs /w/gem_$T.a $OBJS; EXTA="$EXTA /w/gem_$T.a"
-  F=$T.so; [ -n "$P" ] && F=$P/$T.so
-  DECL="$DECL void Init_$T(void);"; REG="$REG ruby_init_ext(\"$F\", Init_$T);"
-  echo "static ext: $F"
-done
-printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void crate_register_static_exts(void){%s}\n' "$DECL" "$REG" > /w/static_exts.h
+mkdir -p /w /tmp /out
 INC="-I$RB -I$RB/include -I$RB/.ext/include/$(ruby -e 'print RbConfig::CONFIG["arch"]') -I/w"
-gcc -O2 -D_GNU_SOURCE=1 $INC -c /spike/stub.c -o /w/stub.o
-gcc -O2 -Wall -c /spike/cvfs.c -o /w/cvfs.o
-ALLA=$(find ext -name '*.a' | sort | tr '\n' ' ')
 EXTRA=$(ruby -e 'print RbConfig::CONFIG["LIBS"]')
-gcc -static -O2 -Wl,--wrap=open,--wrap=openat,--wrap=close,--wrap=stat,--wrap=statx,--wrap=lstat,--wrap=fstatat,--wrap=access,--wrap=eaccess,--wrap=faccessat,--wrap=fopen,--wrap=realpath,--wrap=readlink,--wrap=chdir,--wrap=getcwd,--wrap=opendir,--wrap=fdopendir,--wrap=readdir,--wrap=closedir,--wrap=rewinddir,--wrap=dirfd -o /w/runtime ext/extinit.o /w/stub.o /w/cvfs.o $ALLA $EXTA enc/encinit.o enc/libenc.a enc/libtrans.a libruby-static.a \
-  -lssl -lcrypto -lyaml -lz -lsqlite3 $EXTRA -lpthread -lm
-strip /w/runtime
-ruby /spike/pack.rb /w/code.db /gems /spike/app
-cat /w/runtime /w/code.db > /out/myapp
-ruby -e 'print [File.size("/w/code.db")].pack("Q<"), "CRATEDB1"' >> /out/myapp
-chmod +x /out/myapp; cp /w/runtime /out/runtime
-ls -la /w/runtime /w/code.db /out/myapp; file /out/myapp 2>/dev/null || true
+gcc -O2 -Wall -c /spike/cvfs.c -o /w/cvfs.o
+
+# Stdlib links its extensions statically. A gem providing the same feature replaces stdlib's copy,
+# as RubyGems would activate the gem. extinit.c lists them: Ruby renames these Init_ symbols, so
+# their names don't match the gem's.
+drop_stdlib_ext() {
+  sym=$(sed -n "s#.*init(\(Init_[A-Za-z0-9_]*\), \"$1\").*#\1#p" /w/extinit.c)
+  [ -n "$sym" ] || return 0
+  sed -i "/init($sym, /d" /w/extinit.c
+  for a in $ALLA; do
+    if nm --defined-only $a 2>/dev/null | grep -q " T $sym\$"; then ALLA=$(echo " $ALLA " | sed "s# $a # #"); fi
+  done
+  echo "gem replaces stdlib: $1"
+}
+
+link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
+  EXTA=""; REG=""; DECL=""; GEMLIBS=""
+  : > /w/$1.skip
+  cp ext/extinit.c /w/extinit.c
+  ALLA=$(find ext -name '*.a' | sort | tr '\n' ' ')
+  for g in $(ruby /spike/closure.rb /gems $(cat $2/koh.gems)); do
+    [ -d /gems/gems/$g/ext ] || continue
+    for conf in $(find /gems/gems/$g/ext -name extconf.rb | grep -vE '/(ports|tmp)/'); do
+      d=$(dirname $conf)
+      # gem install left a Makefile configured with this gem's build options, so keep it.
+      [ -f $d/Makefile ] || ( cd $d && ruby extconf.rb >/dev/null )
+      T=$(sed -n 's/^TARGET = //p' $d/Makefile); P=$(sed -n 's#^target_prefix = /\{0,1\}##p' $d/Makefile)
+      # Ruby's own parser is prism: its core is inside libruby, so the gem's copy can't be linked with it.
+      if [ "$T" = prism ]; then echo "stdlib keeps: $g"; echo "$g" >> /w/$1.skip; continue; fi
+      drop_stdlib_ext "${P:+$P/}$T"
+      LIB=$(echo "${P:+$P/}$T" | tr / _)
+      ( cd $d && make -j8 >/w/make.log 2>&1 ) || { tail -30 /w/make.log; echo "make failed: $d"; exit 1; }
+      ( cd $d && ar rcs /w/gem_$LIB.a $(sed -n 's/^OBJS = //p' Makefile) )
+      EXTA="$EXTA /w/gem_$LIB.a"
+      # Whatever the extension links against (nokogiri's libxml2.a and friends) joins the final link.
+      for tok in $(sed -n 's/^LIBS = //p' $d/Makefile); do
+        case "$tok" in
+          *.a|-l*) case " $GEMLIBS " in *" $tok "*) ;; *) GEMLIBS="$GEMLIBS $tok" ;; esac ;;
+        esac
+      done
+      F=$T.so; [ -n "$P" ] && F=$P/$T.so
+      DECL="$DECL void Init_$T(void);"; REG="$REG ruby_init_ext(\"$F\", Init_$T);"
+      echo "static ext: $F"
+    done
+  done
+  echo "gem libs:$GEMLIBS"
+  printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void crate_register_static_exts(void){%s}\n' "$DECL" "$REG" > /w/static_exts.h
+
+  gcc -O2 $INC -c /w/extinit.c -o /w/extinit.o
+  gcc -O2 $INC -c /spike/stub.c -o /w/stub.o
+  gcc -static -O2 -Wl,--wrap=open,--wrap=openat,--wrap=close,--wrap=stat,--wrap=statx,--wrap=lstat,--wrap=fstatat,--wrap=access,--wrap=eaccess,--wrap=faccessat,--wrap=fopen,--wrap=realpath,--wrap=readlink,--wrap=chdir,--wrap=getcwd,--wrap=opendir,--wrap=fdopendir,--wrap=readdir,--wrap=closedir,--wrap=rewinddir,--wrap=dirfd -o /w/$1.runtime /w/extinit.o /w/stub.o /w/cvfs.o $ALLA \
+    -Wl,--start-group $EXTA $GEMLIBS -Wl,--end-group enc/encinit.o enc/libenc.a enc/libtrans.a libruby-static.a \
+    -lssl -lcrypto -lyaml -lz -lsqlite3 $EXTRA -lpthread -lm
+  strip /w/$1.runtime
+}
+
+for app in /apps/*/; do
+  name=$(basename $app)
+  [ -f $app/koh.gems ] || continue
+  echo "== $name"
+  link_runtime $name ${app%/}
+  ruby /spike/pack.rb /w/$name.db /gems ${app%/} /w/$name.skip
+  cat /w/$name.runtime /w/$name.db > /out/$name
+  ruby -e 'print [File.size(ARGV[0])].pack("Q<"), "CRATEDB1"' /w/$name.db >> /out/$name
+  chmod +x /out/$name
+done
+ls -la /w/*.runtime /w/*.db /out

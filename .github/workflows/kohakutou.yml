@@ -1,0 +1,56 @@
+name: Kohakutou
+
+on:
+  push:
+    branches: [kohakutou]
+  workflow_dispatch:
+
+jobs:
+  build-and-roundtrip:
+    name: ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    env:
+      PLATFORM: linux/${{ matrix.arch }}
+      RUBY_IMAGE: kohakutou-ruby:4.0-${{ matrix.arch }}
+      SUFFIX: -${{ github.run_id }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Ruby
+        run: docker build --platform "$PLATFORM" -f kohakutou/docker/Dockerfile.ruby -t "$RUBY_IMAGE" kohakutou/docker
+
+      # Files go in and out with docker cp, as the job may run in a container whose paths the
+      # daemon can't see.
+      - name: Build the binaries
+        run: |
+          docker create --platform "$PLATFORM" --name "koh-build$SUFFIX" "$RUBY_IMAGE" sh /spike/go.sh
+          docker cp kohakutou/spike "koh-build$SUFFIX:/spike"
+          docker cp kohakutou/examples/pact_broker "koh-build$SUFFIX:/apps"
+          docker start -a "koh-build$SUFFIX"
+          mkdir -p out
+          docker cp "koh-build$SUFFIX:/out/broker" out/broker
+          docker cp "koh-build$SUFFIX:/out/client" out/client
+
+      - name: Round trip
+        run: |
+          # In a job container the broker's published port isn't on localhost, so join its network.
+          NETWORK=$(docker inspect "$(hostname)" --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' 2>/dev/null || true)
+          export NETWORK
+          kohakutou/examples/pact_broker/roundtrip.sh out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kohakutou-pact-broker-linux-${{ matrix.arch }}
+          path: out/
+          if-no-files-found: error
+
+      - name: Clean up
+        if: always()
+        run: |
+          docker rm -f "koh-build$SUFFIX" >/dev/null 2>&1 || true
+          docker image rm -f "koh-broker$SUFFIX" "koh-client$SUFFIX" >/dev/null 2>&1 || true

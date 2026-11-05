@@ -1,3 +1,4 @@
 FROM scratch
-COPY myapp /myapp
-ENTRYPOINT ["/myapp"]
+ARG APP
+COPY ${APP} /app
+ENTRYPOINT ["/app"]

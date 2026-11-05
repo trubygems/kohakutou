@@ -1,6 +1,7 @@
 # Kohakutou
 
-Ship a Ruby app as one fully static binary. A spike for now, not yet a gem.
+Ship a Ruby app as one fully static binary. A spike for now, not yet a gem. See the
+[spike report](docs/SPIKE.md) for results, sizes, known problems and what's left to do.
 
 The idea comes from crate: compile Ruby statically, pack the code into a SQLite
 database, and boot from it. Kohakutou differs in how the code is loaded. There is

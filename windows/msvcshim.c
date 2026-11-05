@@ -1,0 +1,20 @@
+/* What a library built by MSVC expects of vcruntime and mingw-w64 doesn't define. The published static
+   libraries are MSVC builds, and everything else they need, panics included, ucrtbase exports. arm64. */
+#include <stdlib.h>
+#include <windows.h>
+
+int _fltused = 0x9875;
+void __report_rangecheckfailure(void) { abort(); }
+
+/* Rust's panic type descriptors point at this. Matching a catch compares their names, not the table. */
+const void *koh_type_info_vftable[2] __asm__("??_7type_info@@6B@") = { 0, 0 };
+
+/* /GS stack cookies, unchecked here: the C code in such a library runs without that hardening. The unwind
+   data of the callers counts a 16 byte slot, so the stack has to move as it does with the real ones. */
+EXCEPTION_DISPOSITION __GSHandlerCheck(void *rec, void *frame, void *ctx, void *dc) {
+  (void)rec; (void)frame; (void)ctx; (void)dc;
+  return ExceptionContinueSearch;
+}
+__asm__(".globl __security_push_cookie\n__security_push_cookie:\n  sub sp, sp, #16\n  ret\n"
+        ".globl __security_pop_cookie\n__security_pop_cookie:\n  add sp, sp, #16\n  ret\n"
+        ".globl _setjmpex\n_setjmpex:\n  b __intrinsic_setjmpex\n");

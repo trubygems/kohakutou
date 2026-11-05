@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs inside the Ruby image. Gems are in /gems, apps in /apps/<name>, binaries go to /out/<name>.
-# Each app lists its root gems in /apps/<name>/koh.gems.
+# Each app lists its root gems in /apps/<name>/koh.gems, and any static libraries to answer dlopen
+# with in koh.static, see dltable.rb. These live in $KOH_LIBDIR, default /gems/static-libs.
 #
 # Every app gets its own link. A runtime's native code has to match the Ruby files packed with it:
 # an app whose closure has no json gem packs stdlib's json, so it needs stdlib's json extension too.
@@ -10,8 +11,12 @@
 #   KOH_Z    (default 1)  compress each packed file
 #   KOH_MIN  (default 0)  no CJK, EBCDIC, emoji or UTF8-MAC transcoders, nor rarely used stdlib extensions
 #   KOH_UPX  (default 0)  compress the runtime with UPX: smaller on disk, more memory
+#   KOH_CA   (default 1)  pack the CA bundle, as a binary run on a machine or image without one can't do TLS
+#
+# APPS limits which apps are built, default all.
 set -e
 export KOH_TRIM=${KOH_TRIM-1} KOH_Z=${KOH_Z-1}
+[ "${KOH_CA-1}" = 1 ] && export KOH_CA_FILE=/etc/ssl/cert.pem
 export PATH=/opt/ruby/bin:$PATH
 RB=/b/ruby-4.0.9; cd $RB
 mkdir -p /w /tmp /out
@@ -75,8 +80,24 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
   fi
   gcc -O2 $INC -c /w/extinit.c -o /w/extinit.o
   gcc -O2 $INC -c /spike/stub.c -o /w/stub.o
-  gcc -static -O2 -Wl,--wrap=open,--wrap=openat,--wrap=close,--wrap=stat,--wrap=statx,--wrap=lstat,--wrap=fstatat,--wrap=access,--wrap=eaccess,--wrap=faccessat,--wrap=fopen,--wrap=realpath,--wrap=readlink,--wrap=chdir,--wrap=getcwd,--wrap=opendir,--wrap=fdopendir,--wrap=readdir,--wrap=closedir,--wrap=rewinddir,--wrap=dirfd -o /w/$1.runtime /w/extinit.o /w/stub.o /w/cvfs.o $ALLA \
-    -Wl,--start-group $EXTA $GEMLIBS -Wl,--end-group $ENCINIT enc/libenc.a enc/libtrans.a libruby-static.a \
+  DLOBJ=""; DLWRAP=""; DLLIBS=""
+  if [ -f $2/koh.static ]; then
+    ruby /spike/dltable.rb /w/$1.dltable.c ${KOH_LIBDIR:-/gems/static-libs} nm < $2/koh.static
+    gcc -O2 -Wall -c /spike/cdl.c -o /w/cdl.o
+    gcc -O2 -w -c /w/$1.dltable.c -o /w/$1.dltable.o
+    DLOBJ="/w/cdl.o /w/$1.dltable.o"; DLWRAP=",--wrap=dlopen,--wrap=dlsym,--wrap=dlerror,--wrap=dlclose"
+    # A shared library would keep its own symbols to itself, and these need that too: libpact_ffi holds
+    # an Oniguruma that shares names, not structs, with the Onigmo in Ruby. So each library becomes one
+    # object where only the table's symbols stay global.
+    : > /w/$1.static.rsp
+    sed "s/^/-u /" /w/$1.dltable.c.syms >> /w/$1.static.rsp
+    for l in $(awk "!/^#/ {print \$1}" $2/koh.static); do echo "${KOH_LIBDIR:-/gems/static-libs}/lib$l.a" >> /w/$1.static.rsp; done
+    ld -r -o /w/$1.static.o @/w/$1.static.rsp
+    objcopy --keep-global-symbols=/w/$1.dltable.c.syms /w/$1.static.o
+    DLLIBS="/w/$1.static.o -Wl,--gc-sections,--eh-frame-hdr"
+  fi
+  gcc -static -O2 -Wl,--wrap=open,--wrap=openat,--wrap=close,--wrap=stat,--wrap=statx,--wrap=lstat,--wrap=fstatat,--wrap=access,--wrap=eaccess,--wrap=faccessat,--wrap=fopen,--wrap=realpath,--wrap=readlink,--wrap=chdir,--wrap=getcwd,--wrap=opendir,--wrap=fdopendir,--wrap=readdir,--wrap=closedir,--wrap=rewinddir,--wrap=dirfd$DLWRAP -o /w/$1.runtime /w/extinit.o /w/stub.o /w/cvfs.o $DLOBJ $ALLA \
+    -Wl,--start-group $EXTA $GEMLIBS $DLLIBS -Wl,--end-group $ENCINIT enc/libenc.a enc/libtrans.a libruby-static.a \
     -lssl -lcrypto -lyaml -lz -lsqlite3 $EXTRA -lpthread -lm
   strip /w/$1.runtime
   if [ "$KOH_UPX" = 1 ]; then upx -q --best /w/$1.runtime >/dev/null; fi
@@ -85,6 +106,7 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
 for app in /apps/*/; do
   name=$(basename $app)
   [ -f $app/koh.gems ] || continue
+  case " ${APPS:-$name} " in *" $name "*) ;; *) continue ;; esac
   echo "== $name"
   link_runtime $name ${app%/}
   ruby /spike/pack.rb /w/$name.db /gems ${app%/} /w/$name.skip

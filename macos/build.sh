@@ -8,11 +8,14 @@
 # - The result is signed, ad hoc. A download that Gatekeeper quarantines needs a Developer ID
 #   signature and notarization instead.
 # - ld64 rescans archives, so the link needs no --start-group.
+# - The dlopen table (see ../spike/cdl.c) reaches only the gems: they are merged with it in one object
+#   that hides it, as ld64 has no --wrap and the VFS needs the real dlsym.
 #
-# Takes KOH_TRIM and KOH_Z as ../spike/build.sh does, and APPS, default "client broker".
+# Takes KOH_TRIM and KOH_Z as ../spike/build.sh does, and APPS, default "client broker pactffi".
 HERE=$(cd "$(dirname "$0")" && pwd); S=$HERE/../spike; A=$HERE/../examples/pact_broker
 M=${KOH_WORK:-$HOME/.cache/kohakutou/macos}; D=$M/deps; RB=$M/ruby-4.0.9
 export KOH_TRIM=${KOH_TRIM-1} KOH_Z=${KOH_Z-1}
+[ "${KOH_CA-1}" = 1 ] && export KOH_CA_FILE=/etc/ssl/cert.pem
 export PATH=$M/ruby/bin:/opt/homebrew/opt/sqlite/bin:$PATH MACOSX_DEPLOYMENT_TARGET=13.0 PKG_CONFIG_LIBDIR=/nonexistent
 GI="gem install --no-document --install-dir $M/gems --platform ruby"
 set -e
@@ -22,6 +25,14 @@ W=$M/w; mkdir -p $W
 ls $M/gems/gems/nokogiri-*/ports/*/libxml2/*/lib/libxml2.a >/dev/null 2>&1 || $GI --force nokogiri -- --disable-clean
 [ -d $M/gems/gems/pact_broker-2.122.0 ] || $GI puma pact_broker:2.122.0
 [ -d $M/gems/gems/padrino-core-0.16.0.pre4 ] || $GI padrino-core -v 0.16.0.pre4
+# As in ../spike/go.sh, the gem for its Ruby and the static build of the same library version.
+[ -d $M/gems/gems/ffi-1.17.4 ] || $GI ffi -v 1.17.4
+[ -d $M/gems/gems/pact-ffi-0.5.8.1-$(uname -m)-darwin ] || gem install --no-document --install-dir $M/gems --ignore-dependencies --platform $(uname -m)-darwin pact-ffi -v 0.5.8.1
+L=$M/static-libs; mkdir -p $L
+if [ ! -f $L/libpact_ffi.a ]; then
+  F=libpact_ffi-macos-$(uname -m | sed s/arm64/aarch64/).a.gz; U=https://github.com/pact-foundation/pact-reference/releases/download/libpact_ffi-v0.5.8/$F
+  ( cd $L && curl -fsSL -O $U && curl -fsSL -O $U.sha256 && shasum -a 256 -c $F.sha256 && gunzip -c $F > libpact_ffi.a && rm $F $F.sha256 )
+fi
 # pack.rb is shared: it just needs to know where boot.rb is, and that a Mac extension is a .bundle.
 sed -e "s#/spike/boot.rb#$S/boot.rb#" -e 's#(o|a|so|c|h|cc|cpp|gemspec)#(o|a|so|bundle|dylib|c|h|cc|cpp|gemspec)#' $S/pack.rb > $W/pack.rb
 cp $S/closure.rb $W/closure.rb
@@ -64,12 +75,28 @@ build_app() {
   printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void crate_register_static_exts(void){%s}\n' "$DECL" "$REG" > $W/static_exts.h
   clang -O2 $INC -c $W/extinit.c -o $W/extinit.o
   clang -O2 $INC -c $HERE/stub.c -o $W/stub.o
+  DLLIBS=""
+  if [ -f $app/koh.static ]; then
+    ruby $S/dltable.rb $W/$name.dltable.c $L nm < $app/koh.static
+    clang -O2 -Wall -c $S/cdl.c -o $W/cdl.o
+    clang -O2 -w -c $W/$name.dltable.c -o $W/$name.dltable.o
+    GEMS=""; for a in $EXTA; do GEMS="$GEMS -force_load $a"; done
+    ld -r -arch $(uname -m) -platform_version macos $MACOSX_DEPLOYMENT_TARGET $(xcrun --show-sdk-version) -o $W/$name.gems.o $W/cdl.o $W/$name.dltable.o $GEMS \
+      -unexported_symbol _dlopen -unexported_symbol _dlsym -unexported_symbol _dlerror -unexported_symbol _dlclose
+    EXTA=$W/$name.gems.o
+    # Only the exported names stay visible, as a library can bundle a dependency Ruby also defines.
+    sed s/^/_/ $W/$name.dltable.c.syms > $W/$name.exports
+    ld -r -arch $(uname -m) -platform_version macos $MACOSX_DEPLOYMENT_TARGET $(xcrun --show-sdk-version) -o $W/$name.static.o -exported_symbols_list $W/$name.exports \
+      $(sed "s/^/-u /" $W/$name.exports) $(awk "!/^#/ {print \"$L/lib\" \$1 \".a\"}" $app/koh.static)
+    # What a Rust static library expects of the system.
+    DLLIBS="$W/$name.static.o -liconv -lc++ -framework Security -framework SystemConfiguration -framework IOKit"
+  fi
   ruby $W/pack.rb $W/$name.db $M/gems $app $W/$name.skip
   clang -O2 -L$D/lib -Wl,-dead_strip -Wl,-sectcreate,__KOH,__db,$W/$name.db -Wl,-map,$W/$name.map -o $M/out/$name \
-    $W/cvfs.o $W/extinit.o $W/stub.o $ALLA $EXTA $GEMLIBS enc/encinit.o enc/libenc.a enc/libtrans.a libruby.4.0-static.a \
+    $W/cvfs.o $W/extinit.o $W/stub.o $ALLA $EXTA $GEMLIBS $DLLIBS enc/encinit.o enc/libenc.a enc/libtrans.a libruby.4.0-static.a \
     -lssl -lcrypto -lyaml -lz -lsqlite3 $(ruby -e 'print RbConfig::CONFIG["LIBS"]') -lm -lpthread -ldl -lobjc -framework CoreFoundation
   strip -x $M/out/$name 2>/dev/null || true
   codesign --force -s - $M/out/$name
   ls -la $M/out/$name; otool -L $M/out/$name
 }
-for a in ${APPS:-client broker}; do build_app $a; done
+for a in ${APPS:-client broker pactffi}; do build_app $a; done

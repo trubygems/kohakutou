@@ -16,4 +16,14 @@ see ordinary files.
 - `macos/`: the same spike as a native macOS build, which has no `--wrap` and embeds
   the database in a signed Mach-O section. See its build script for what differs.
 - `windows/`: the same spike as a native arm64 Windows build, which wraps kernel32 imports
-  rather than libc and embeds the database in a PE section. HTTPS has no CA roots yet.
+  rather than libc and embeds the database in a PE section.
+
+A gem that loads a shared library with FFI works too, if the library has a static build. An
+app lists it in `koh.static`, as its name and the prefix of its symbols, and the library links
+in. `dlopen` and `dlsym` then answer from a generated table, so the gem is unchanged. See
+`spike/cdl.c` and `examples/pact_broker/pactffi`, which runs a whole contract test in a
+`FROM scratch` image through pact-ffi.
+
+The CA bundle of the build machine is packed, and `SSL_CERT_FILE` points at it unless already
+set, so HTTPS works anywhere. `KOH_CA=0` leaves it out. The bundle dates from the build, and a
+process the binary spawns inherits a path only Kohakutou binaries can read.

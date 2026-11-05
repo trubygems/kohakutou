@@ -60,6 +60,10 @@ end
 tmp = "#{out}.lp"
 File.write(tmp, lp.uniq.join("\n"))
 files['__boot.rb'] = '/spike/boot.rb'; files['__load_path'] = tmp
+if (ca = ENV['KOH_CA_FILE']) && !ca.empty?
+  abort "no CA bundle at #{ca}" unless File.file?(ca)
+  files['__cacert.pem'] = ca
+end
 if TRIM
   files.reject! { |k, _| k =~ TRIM_STD || (k.start_with?('gems/') && k =~ TRIM_FILE && File.basename(k) !~ LICENCE) || TRIM_SPEC.any? { |n| k.start_with?("specifications/#{n}-") } }
 end

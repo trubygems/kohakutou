@@ -370,3 +370,12 @@ int __wrap__wopen(const wchar_t *p, int fl, ...) {
   va_list a; va_start(a, fl); int pm = va_arg(a, int); va_end(a);
   return do_wopen(p, fl, pm, __real___imp__wopen);
 }
+/* OpenSSL reads the CA bundle with this, and the CRT calling CreateFileW inside its DLL is out of reach. */
+extern FILE *(*__real___imp__wfopen)(const wchar_t *, const wchar_t *);
+static FILE *my_wfopen(const wchar_t *p, const wchar_t *m) {
+  char key[MAX];
+  if (!virt(p, key)) return __real___imp__wfopen(p, m);
+  int fd = do_wopen(p, wcspbrk(m, L"wa+") ? _O_WRONLY : _O_RDONLY | _O_BINARY, 0, __real___imp__wopen);
+  return fd < 0 ? NULL : _wfdopen(fd, m);
+}
+FILE *(*__wrap___imp__wfopen)(const wchar_t *, const wchar_t *) = my_wfopen;

@@ -35,6 +35,7 @@ jobs:
           mkdir -p out
           docker cp "koh-build$SUFFIX:/out/broker" out/broker
           docker cp "koh-build$SUFFIX:/out/client" out/client
+          docker cp "koh-build$SUFFIX:/out/pactffi" out/pactffi
 
       - name: Measure the binaries
         run: sh kohakutou/spike/sizes.sh "linux-${{ matrix.arch }}" out
@@ -46,6 +47,12 @@ jobs:
           export NETWORK
           kohakutou/examples/pact_broker/roundtrip.sh out
 
+      - name: Round trip through pact-ffi
+        run: |
+          # Nothing else in the image: no libc, shell or CA bundle but what the binaries carry.
+          printf "FROM scratch\nCOPY pactffi broker client /bin/\nENTRYPOINT [\"/bin/pactffi\"]\n" | docker build --platform "$PLATFORM" -f - -t "koh-pactffi$SUFFIX" out
+          docker run --rm --platform "$PLATFORM" --tmpfs /tmp "koh-pactffi$SUFFIX" roundtrip /bin
+
       - uses: actions/upload-artifact@v4
         with:
           name: kohakutou-pact-broker-linux-${{ matrix.arch }}
@@ -56,7 +63,7 @@ jobs:
         if: always()
         run: |
           docker rm -f "koh-build$SUFFIX" >/dev/null 2>&1 || true
-          docker image rm -f "koh-broker$SUFFIX" "koh-client$SUFFIX" >/dev/null 2>&1 || true
+          docker image rm -f "koh-broker$SUFFIX" "koh-client$SUFFIX" "koh-pactffi$SUFFIX" >/dev/null 2>&1 || true
 
   macos:
     name: macos-arm64
@@ -88,6 +95,12 @@ jobs:
           KOH_WORK: ${{ runner.temp }}/koh
         run: bash kohakutou/macos/roundtrip.sh "$KOH_WORK/out"
 
+      - name: Round trip through pact-ffi
+        env:
+          KOH_WORK: ${{ runner.temp }}/koh
+        run: |
+          "$KOH_WORK/out/pactffi" roundtrip "$KOH_WORK/out"
+
       - uses: actions/upload-artifact@v4
         with:
           name: kohakutou-pact-broker-macos-arm64
@@ -109,7 +122,8 @@ jobs:
           msystem: CLANGARM64
           update: true
           install: >-
-            make tar patch diffutils perl gzip
+            make tar patch diffutils perl gzip curl
+            mingw-w64-clang-aarch64-ca-certificates
             mingw-w64-clang-aarch64-clang
             mingw-w64-clang-aarch64-lld
             mingw-w64-clang-aarch64-llvm
@@ -151,6 +165,13 @@ jobs:
         run: |
           K=$(cygpath -u "$KOH_WORK")
           RUBY=$K/ruby/bin/ruby bash kohakutou/windows/roundtrip.sh "$K/out"
+
+      - name: Round trip through pact-ffi
+        env:
+          KOH_WORK: ${{ runner.temp }}/koh
+        run: |
+          K=$(cygpath -u "$KOH_WORK")
+          "$K/out/pactffi.exe" roundtrip "$(cygpath -m "$K/out")"
 
       - uses: actions/upload-artifact@v4
         with:

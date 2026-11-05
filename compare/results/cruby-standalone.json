@@ -1,0 +1,13 @@
+{
+ "name": "cruby-standalone",
+ "passed": 39,
+ "failed": 0,
+ "failures": [],
+ "first_start_ms": 4924.0,
+ "restart_ms": 523.0,
+ "client_cold_ms": 79.0,
+ "client_ms": 77.0,
+ "broker_rss_mb": 103.0,
+ "tmp_mb": 0.0,
+ "home_mb": 0.0
+}

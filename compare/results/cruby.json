@@ -1,0 +1,13 @@
+{
+ "name": "cruby",
+ "passed": 39,
+ "failed": 0,
+ "failures": [],
+ "first_start_ms": 3241.0,
+ "restart_ms": 724.0,
+ "client_cold_ms": 187.0,
+ "client_ms": 179.0,
+ "broker_rss_mb": 109.0,
+ "tmp_mb": 0.0,
+ "home_mb": 0.0
+}

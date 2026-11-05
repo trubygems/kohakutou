@@ -9,6 +9,8 @@ for i in 1 2 3; do
   ./check.sh tebako2 docker koh-cmp-tebako2 /opt/broker/broker /opt/client/client | tail -1
   ./check.sh tebako1 docker koh-cmp-tebako1 /opt/broker/broker /opt/client/client | tail -1
   ./check.sh cosmo docker koh-cmp-cosmo /opt/broker/broker "sh /opt/client/client" | tail -1
-  ./check.sh kompo docker koh-cmp-kompo-tr /opt/truby-broker/broker /opt/client/client | tail -1
+  ./check.sh kompo docker koh-cmp-kompo /opt/broker/broker /opt/client/client | tail -1
+  ./check.sh cruby docker koh-cmp-cruby /opt/broker/broker /opt/client/client | tail -1
+  ./check.sh cruby-standalone docker koh-cmp-cruby-standalone /opt/broker/broker /opt/client/client | tail -1
 done
 for t in kohakutou truby ocran tebako2 tebako1; do ./portable.sh "$t"; done

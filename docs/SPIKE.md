@@ -324,7 +324,10 @@ which is the level to reach.
 ## Compared with other packagers
 
 [`compare/`](../compare/README.md) packages the same broker and client with traveling-ruby, Ocran, Tebako
-v1 and v2, Kompo, CosmoRuby and ruby-packer, and runs the same checks on each, on Linux arm64.
+v1 and v2, Kompo, CosmoRuby and ruby-packer, and runs the same checks on each, on Linux arm64. It also has
+plain CRuby as a speed baseline: Kohakutou starts about as fast as Ruby without Bundler, and ahead of
+`bundle exec`, so the VFS adds no real cost but doesn't speed Ruby up. ruby.wasm was tried too, and can't
+run either app usefully, as its WASI build has no sockets.
 
 ## Tests and examples
 

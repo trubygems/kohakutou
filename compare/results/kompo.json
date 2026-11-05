@@ -3,11 +3,11 @@
  "passed": 39,
  "failed": 0,
  "failures": [],
- "first_start_ms": 2943.0,
- "restart_ms": 523.0,
- "client_cold_ms": 115.0,
- "client_ms": 109.0,
- "broker_rss_mb": 115.0,
+ "first_start_ms": 4946.0,
+ "restart_ms": 529.0,
+ "client_cold_ms": 116.0,
+ "client_ms": 121.0,
+ "broker_rss_mb": 128.0,
  "tmp_mb": 0.0,
  "home_mb": 0.0
 }

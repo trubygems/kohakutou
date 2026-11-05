@@ -3,7 +3,7 @@
 import json, os, sys
 here = os.path.dirname(os.path.abspath(__file__))
 rows = []
-CLIENT_ONLY = {"cosmo": "none", "kompo": "fails", "rubypacker": "fails"}
+CLIENT_ONLY = {"cosmo": "none", "rubypacker": "fails"}
 for f in sorted(os.listdir(os.path.join(here, "results"))):
     if not f.endswith(".json") or f == "summary.json":
         continue

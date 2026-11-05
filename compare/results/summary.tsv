@@ -1,7 +1,9 @@
 name	passed	failed	broker	broker_mb	broker_gz_mb	broker_files	client_mb	client_gz_mb	client_files	build_s	first_start_ms	restart_ms	client_cold_ms	client_ms	broker_rss_mb	tmp_mb	home_mb
 cosmo	39	0	none				37.7	20.8	1	8			150.0	139.0		0.0	0.0
-kohakutou	39	0	ok	26.5	14.0	1	21.5	11.3	1	117	5590.0	513.0	100.0	59.0	108.0	0.0	0.0
-kompo	39	0	fails	132.0	39.3	1	117.1	32.9	1	92			115.0	109.0		0.0	0.0
+cruby-standalone	39	0	ok	68.2	30.7	4386	36.0	11.9	2106	13	4924.0	523.0	79.0	77.0	103.0	0.0	0.0
+cruby	39	0	ok	68.2	30.7	4384	36.0	11.9	2104	14	3241.0	724.0	187.0	179.0	109.0	0.0	0.0
+kohakutou	39	0	ok	26.5	14.0	1	21.5	11.3	1	117	5672.0	614.0	68.0	63.0	105.0	0.0	0.0
+kompo	39	0	ok	135.7	40.7	1	116.9	32.9	1	107	4946.0	529.0	116.0	121.0	128.0	0.0	0.0
 ocran	39	0	ok	41.6	40.9	1	36.6	36.1	1	53	4681.0	1974.0	1314.0	1316.0	106.0	112.8	0.0
 rubypacker	11	28	fails	96.1	86.7	1	96.1	71.3	1	1096			153.0	151.0		12.0	0.0
 tebako1	39	0	ok	60.3	45.7	1	38.2	23.7	1	104	6194.0	1303.0	131.0	125.0	261.0	12.2	0.0

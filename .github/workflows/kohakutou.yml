@@ -88,7 +88,8 @@ jobs:
 
   windows:
     name: windows-arm64
-    runs-on: windows-11-arm
+    runs-on: windows-arm64
+    # runs-on: windows-11-arm
     timeout-minutes: 150
     defaults:
       run:

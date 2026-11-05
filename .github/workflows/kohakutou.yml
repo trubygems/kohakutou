@@ -2,7 +2,7 @@ name: Kohakutou
 
 on:
   push:
-    branches: [kohakutou]
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -22,15 +22,15 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build Ruby
-        run: docker build --platform "$PLATFORM" -f kohakutou/docker/Dockerfile.ruby -t "$RUBY_IMAGE" kohakutou/docker
+        run: docker build --platform "$PLATFORM" -f docker/Dockerfile.ruby -t "$RUBY_IMAGE" docker
 
       # Files go in and out with docker cp, as the job may run in a container whose paths the
       # daemon can't see.
       - name: Build the binaries
         run: |
           docker create --platform "$PLATFORM" --name "koh-build$SUFFIX" "$RUBY_IMAGE" sh /spike/go.sh
-          docker cp kohakutou/spike "koh-build$SUFFIX:/spike"
-          docker cp kohakutou/examples/pact_broker "koh-build$SUFFIX:/apps"
+          docker cp spike "koh-build$SUFFIX:/spike"
+          docker cp examples/pact_broker "koh-build$SUFFIX:/apps"
           docker start -a "koh-build$SUFFIX"
           mkdir -p out
           docker cp "koh-build$SUFFIX:/out/broker" out/broker
@@ -38,14 +38,14 @@ jobs:
           docker cp "koh-build$SUFFIX:/out/pactffi" out/pactffi
 
       - name: Measure the binaries
-        run: sh kohakutou/spike/sizes.sh "linux-${{ matrix.arch }}" out
+        run: sh spike/sizes.sh "linux-${{ matrix.arch }}" out
 
       - name: Round trip
         run: |
           # In a job container the broker's published port isn't on localhost, so join its network.
           NETWORK=$(docker inspect "$(hostname)" --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' 2>/dev/null || true)
           export NETWORK
-          kohakutou/examples/pact_broker/roundtrip.sh out
+          examples/pact_broker/roundtrip.sh out
 
       - name: Round trip through pact-ffi
         run: |
@@ -55,8 +55,8 @@ jobs:
 
       - name: Examples and tests
         run: |
-          SUFFIX="$SUFFIX" kohakutou/test/build.sh test-out
-          SUFFIX="$SUFFIX" kohakutou/test/run.sh test-out
+          SUFFIX="$SUFFIX" test/build.sh test-out
+          SUFFIX="$SUFFIX" test/run.sh test-out
 
       - uses: actions/upload-artifact@v4
         with:
@@ -83,22 +83,22 @@ jobs:
       - name: Build Ruby
         env:
           KOH_WORK: ${{ runner.temp }}/koh
-        run: sh kohakutou/macos/build-ruby.sh
+        run: sh macos/build-ruby.sh
 
       - name: Build the binaries
         env:
           KOH_WORK: ${{ runner.temp }}/koh
-        run: sh kohakutou/macos/build.sh
+        run: sh macos/build.sh
 
       - name: Measure the binaries
         env:
           KOH_WORK: ${{ runner.temp }}/koh
-        run: sh kohakutou/spike/sizes.sh macos-arm64 "$KOH_WORK/out"
+        run: sh spike/sizes.sh macos-arm64 "$KOH_WORK/out"
 
       - name: Round trip
         env:
           KOH_WORK: ${{ runner.temp }}/koh
-        run: bash kohakutou/macos/roundtrip.sh "$KOH_WORK/out"
+        run: bash macos/roundtrip.sh "$KOH_WORK/out"
 
       - name: Round trip through pact-ffi
         env:
@@ -148,7 +148,7 @@ jobs:
       - name: Build Ruby
         env:
           KOH_WORK: ${{ runner.temp }}/koh
-        run: bash kohakutou/windows/build-ruby.sh
+        run: bash windows/build-ruby.sh
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -160,19 +160,19 @@ jobs:
       - name: Build the binaries
         env:
           KOH_WORK: ${{ runner.temp }}/koh
-        run: bash kohakutou/windows/build.sh
+        run: bash windows/build.sh
 
       - name: Measure the binaries
         env:
           KOH_WORK: ${{ runner.temp }}/koh
-        run: sh kohakutou/spike/sizes.sh windows-arm64 "$(cygpath -u "$KOH_WORK")/out"
+        run: sh spike/sizes.sh windows-arm64 "$(cygpath -u "$KOH_WORK")/out"
 
       - name: Round trip
         env:
           KOH_WORK: ${{ runner.temp }}/koh
         run: |
           K=$(cygpath -u "$KOH_WORK")
-          RUBY=$K/ruby/bin/ruby bash kohakutou/windows/roundtrip.sh "$K/out"
+          RUBY=$K/ruby/bin/ruby bash windows/roundtrip.sh "$K/out"
 
       - name: Round trip through pact-ffi
         env:

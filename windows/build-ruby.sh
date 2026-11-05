@@ -14,20 +14,25 @@ unset GEM_HOME GEM_PATH RUBYOPT RUBYLIB
 set -e
 # Every step logs to a file; on failure the tail goes to the CI log, as a bare `set -e` exit says nothing.
 fail() { tail -40 "$1"; echo "$2 failed"; exit 1; }
+# Gitea shows nothing from a killed or hung step, so name the step and show the newest log on any failure,
+# and print a line every minute so a long step is told from a dead one.
+STEP=start
+trap 'rc=$?; kill $HB 2>/dev/null; [ $rc -eq 0 ] || { echo "exit $rc during: $STEP"; L=$(ls -t $M/*.log 2>/dev/null | head -1); [ -z "$L" ] || tail -40 "$L"; }' EXIT
+while sleep 60; do echo "[$(date +%T)] still running: $STEP"; done & HB=$!
 echo "building in $M"
 [ -d ruby-4.0.9 ] || { curl -fsSL https://cache.ruby-lang.org/pub/ruby/4.0/ruby-4.0.9.tar.gz -o r.tgz; tar xzf r.tgz --exclude='*/test/*'; }
 cd ruby-4.0.9
-echo "configure"
+echo "configure"; STEP=configure
 ./configure --prefix=$M/ruby --disable-shared --disable-install-doc --with-static-linked-ext --without-gmp \
   --with-out-ext=gdbm,readline,dbm,fiddle CC=clang CXX=clang++ > ../configure.log 2>&1 || fail ../configure.log configure
 perl -0pi -e 's/^(\$\(RUBY_EXP\):.*\n)(\t.*\n)+/$1\t\@echo | \$(CC) -xc -c - -o \$\@\n/m' GNUmakefile
 perl -pi -e 's/^RUBY_FUNC_EXPORTED VALUE$/VALUE/' ext/digest/digest.c
-echo "make (first pass)"
+echo "make (first pass)"; STEP=make1
 make -j8 > ../make1.log 2>&1 || true
 N=aarch64-ucrt-ruby400
 make $N.def >> ../make1.log 2>&1 || fail ../make1.log "make $N.def"
 llvm-dlltool -m arm64 -D ruby.exe -d $N.def -l lib$N.a
-echo "make (second pass)"
+echo "make (second pass)"; STEP=make2
 make -j8 > ../make2.log 2>&1 || fail ../make2.log make
 make install-nodoc > ../install.log 2>&1 || true
 cp lib$N.a $M/ruby/lib/

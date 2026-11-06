@@ -362,19 +362,46 @@ build into layers, publish each to Gitea, and rebuild a layer only when its inpu
 |---|---|---|
 | Dependencies | Toolchain, zlib, yaml, SQLite, OpenSSL | Base image, pinned versions or flags change |
 | Ruby | Ruby for one series, platform and arch | The layer below, Ruby's version or our patches change |
-| Runtime | Ruby linked with the VFS, ready to package on | The layer below or `runtime/` changes |
-| App | Gems, db and the final binary | Every run |
+| Runtime | Ruby linked with the VFS, ready to package on | The layer below, `bin`, `lib`, `runtime/` or the build script changes |
+| Gems | Compiled gems, one set for the pact binaries and one for the tests | The Ruby layer or an app's gem list changes |
+| App | Db and the final binary, plus a link if the app has native code | Every run |
 
-- [ ] Linux: split `docker/Dockerfile.ruby` into these layers and publish images for amd64 and arm64 to
-      Gitea's container registry.
+`docker/layers.sh` builds, pulls and publishes the Linux layers. Measured on arm64 with Ruby 4.0, with
+every layer already present:
+
+| Step | Before | With layers |
+|---|---|---|
+| Pact binaries, including gem install | 3.2 min | 29 s |
+| Build all the test apps | 6 min | 45 s |
+
+amd64 hasn't been measured with layers yet. It took 9.3 and 12.6 minutes for the same steps before. Most
+of the saving comes from the gems layer and the prebuilt runtime. The Ruby build was already being cached
+by the runners' shared Docker daemon, so publishing the Dependencies and Ruby layers adds resilience and a
+fixed base rather than speed on this host.
+
+The limits:
+
+- An app with its own native gems still links its own binary. The prebuilt runtime only serves apps
+  without any, which was 8 of the 16 test apps. `KOH_MIN`, `KOH_UPX`, `koh.static` and `koh.libs` also
+  force a link.
+- A gems image holds whatever versions resolved when it was built, so a new release of an unpinned
+  transitive dependency doesn't reach a build until the key changes or the weekly rebuild runs.
+- Nothing prunes old tags from the registry or old images from the daemon yet.
+
+- [x] Linux: split `docker/Dockerfile.ruby` into these layers.
+- [ ] Linux: publish images for amd64 and arm64 to Gitea's container registry. The publish step is written
+      and anonymous pulls work, but whether the job token can push is only proved by a run on `main`.
 - [ ] macOS and Windows: these can't run in containers, so publish the same layers as tarballs to Gitea's
       package registry, with the same keys and checksums.
-- [ ] Tag each layer with a hash of everything that goes into it: pinned versions, build scripts, patches,
-      flags, `KOH_MACOS_MIN` and the layer below. A date or a branch name can't be trusted as a key.
-- [ ] Have CI pull a layer when its key exists, and otherwise build and publish it.
-- [ ] Rebuild everything from clean on a schedule and compare, so that an input missing from a key shows
-      up as a failure rather than as a stale binary.
-- [ ] Publish from `main` only, so a pull request can't change what later runs pull.
+- [x] Linux: tag each layer with a hash of everything that goes into it and the layer below. A date or a
+      branch name can't be trusted as a key.
+- [ ] macOS: do the same, with `KOH_MACOS_MIN` in the key.
+- [x] Have CI pull a layer when its key exists, and otherwise build it, publishing only from `main`.
+- [x] Rebuild every Linux layer from clean each week and run the tests on it, so that drift upstream shows
+      up as a failure. This doesn't compare the result with the published layers, so an input missing from
+      a key can still go unnoticed.
+- [x] Publish from `main` only, so a pull request can't change what later runs pull.
+- [ ] Prune old tags from the registry and old images from the daemon.
 - [ ] Release the runtime layer as the prebuilt runtime, as it's the same artifact (stage 4 below).
 
 **3. Alternatives to try**

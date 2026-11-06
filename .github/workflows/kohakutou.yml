@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Builds the Linux layers from clean, which the published images otherwise hide: see docker/layers.sh.
+  schedule:
+    - cron: '0 3 * * 0'
   workflow_dispatch:
     inputs:
       only:
@@ -17,6 +20,9 @@ jobs:
     name: ${{ matrix.arch }}-ruby-${{ matrix.ruby }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -25,19 +31,28 @@ jobs:
         ruby: ['4.0', '3.4']
     env:
       PLATFORM: linux/${{ matrix.arch }}
-      RUBY_IMAGE: kohakutou-ruby:${{ matrix.ruby }}-${{ matrix.arch }}
+      KOH_RUBY_SERIES: ${{ matrix.ruby }}
       SUFFIX: -${{ github.run_id }}-${{ matrix.arch }}-${{ matrix.ruby }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Build Ruby
-        run: docker build --platform "$PLATFORM" -f docker/Dockerfile.ruby --build-arg KOH_RUBY_SERIES=${{ matrix.ruby }} -t "$RUBY_IMAGE" platform
+      # Pulled when published, otherwise built. Only main publishes, as later runs trust these images.
+      - name: Get the build images
+        env:
+          KOH_LAYER_PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
+          KOH_LAYER_REBUILD: ${{ github.event_name == 'schedule' && '1' || '' }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -n "$KOH_LAYER_PUBLISH" ]; then
+            printf '%s' "$REGISTRY_TOKEN" | docker login git.local -u "${{ github.actor }}" --password-stdin
+          fi
+          docker/layers.sh ensure gems-broker gems-test runtime >> "$GITHUB_ENV"
 
       # Files go in and out with docker cp, as the job may run in a container whose paths the
       # daemon can't see.
       - name: Build the binaries
         run: |
-          docker create --platform "$PLATFORM" --name "koh-build$SUFFIX" "$RUBY_IMAGE" sh /koh/platform/linux/prepare.sh
+          docker create --platform "$PLATFORM" --name "koh-build$SUFFIX" "$KOH_IMAGE_GEMS_BROKER" sh /koh/platform/linux/prepare.sh
           sh platform/linux/copy-in.sh "koh-build$SUFFIX"
           docker cp examples/pact_broker "koh-build$SUFFIX:/apps"
           docker start -a "koh-build$SUFFIX"
@@ -80,7 +95,7 @@ jobs:
           docker image rm -f "koh-broker$SUFFIX" "koh-client$SUFFIX" "koh-pactffi$SUFFIX" >/dev/null 2>&1 || true
 
   macos:
-    if: ${{ !inputs.only || inputs.only == 'macos' }}
+    if: ${{ github.event_name != 'schedule' && (!inputs.only || inputs.only == 'macos') }}
     name: macos-arm64-ruby-${{ matrix.ruby }}
     runs-on: macos-latest
     timeout-minutes: 150
@@ -132,7 +147,7 @@ jobs:
         run: test/native.sh
 
   windows:
-    if: ${{ !inputs.only || inputs.only == 'windows' }}
+    if: ${{ github.event_name != 'schedule' && (!inputs.only || inputs.only == 'windows') }}
     name: windows-arm64-ruby-${{ matrix.ruby }}
     runs-on: windows-11-arm
     timeout-minutes: 150

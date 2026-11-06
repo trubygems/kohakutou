@@ -4,7 +4,8 @@
 # with in koh.static, see lib/kohakutou/dltable.rb. These live in $KOH_LIBDIR, default /gems/static-libs. Extra link
 # flags for a gem's static library go in koh.libs.
 #
-# Every app gets its own link. A runtime's native code has to match the Ruby files packed with it:
+# An app with native code of its own gets its own link, and any other can use the prebuilt runtime at
+# /opt/koh-runtime if there is one. A runtime's native code has to match the Ruby files packed with it:
 # an app whose closure has no json gem packs stdlib's json, so it needs stdlib's json extension too.
 #
 # Size options, 1 or 0:
@@ -110,14 +111,31 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
   if [ "$KOH_UPX" = 1 ]; then upx -q --best /w/$1.runtime >/dev/null; fi
 }
 
+# The prebuilt runtime holds every extension in Ruby and no gem's, so it's what a link would produce
+# for an app with no native code of its own.
+prebuilt_fits() {  # for the app at $1
+  [ -f /opt/koh-runtime ] && [ "$KOH_MIN" != 1 ] && [ "$KOH_UPX" != 1 ] || return 1
+  [ ! -f $1/koh.static ] && [ ! -f $1/koh.libs ] || return 1
+  for g in $(ruby /koh/bin/koh-pack closure /gems $(cat $1/koh.gems)); do
+    [ ! -d /gems/gems/$g/ext ] || return 1
+  done
+}
+
 for app in /apps/*/; do
   name=$(basename $app)
   [ -f $app/koh.gems ] || continue
   case " ${APPS:-$name} " in *" $name "*) ;; *) continue ;; esac
   echo "== $name"
-  link_runtime $name ${app%/}
+  if prebuilt_fits ${app%/}; then
+    echo "prebuilt runtime"
+    cp /opt/koh-runtime /w/$name.runtime; : > /w/$name.skip
+  else
+    link_runtime $name ${app%/}
+  fi
+  # The runtime layer stops here: it packs nothing.
+  [ "$KOH_RUNTIME_ONLY" != 1 ] || continue
   ruby /koh/bin/koh-pack pack --gems /gems --app ${app%/} --out /w/$name.db --skip-file /w/$name.skip $PACK_OPTS
   [ ! -f $app/koh.dbsql ] || sqlite3 /w/$name.db < $app/koh.dbsql  # a test changing what's packed
   ruby /koh/bin/koh-pack join /w/$name.runtime /w/$name.db /out/$name
 done
-ls -la /w/*.runtime /w/*.db /out
+[ "$KOH_RUNTIME_ONLY" = 1 ] || ls -la /w/*.runtime /w/*.db /out

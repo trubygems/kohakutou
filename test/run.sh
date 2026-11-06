@@ -7,6 +7,7 @@
 #   koh.args     arguments to run it with
 #   koh.service  docker run arguments for something it talks to, reached on 127.0.0.1
 #   koh.known    why it's expected to fail. It's still run, and reported if it starts passing.
+#   koh.refuses  in place of koh.expect: text it must print as it refuses to start, exiting 70
 set -u
 OUT=$(cd "${1:?usage: run.sh <out dir> [app...]}" && pwd); shift
 K=$(cd "$(dirname "$0")/.." && pwd); PLATFORM=${PLATFORM:-linux/arm64}; S=${SUFFIX:-}
@@ -60,16 +61,62 @@ run_one() {
 for d in "$K"/examples/*/ "$K"/test/apps/*/; do
   [ -f "$d/koh.expect" ] && run_one "$(basename "$d")" "${d%/}"
 done
+for d in "$K"/test/apps/*/; do
+  [ -f "$d/koh.refuses" ] || continue
+  n=$(basename "$d"); wanted "$n" || continue
+  if [ ! -f "$OUT/$n" ]; then FAIL=$((FAIL+1)); row "$n" FAIL - - - "not built, see $OUT/$n.build.log"; continue; fi
+  docker build --platform "$PLATFORM" -q -f "$K/docker/Dockerfile.out" --build-arg APP="$n" -t "koh-test-$n$S" "$OUT" >/dev/null
+  docker run --rm --platform "$PLATFORM" "koh-test-$n$S" > "$TMP/$n.out" 2>&1; rc=$?
+  if [ "$rc" = 70 ] && grep -qF "$(cat "$d/koh.refuses")" "$TMP/$n.out"; then PASS=$((PASS+1)); row "$n" ok - - - "refuses as it should"
+  else FAIL=$((FAIL+1)); row "$n" FAIL - - - "exit $rc: $(head -1 "$TMP/$n.out" | cut -c1-80)"; fi
+done
 # One app's database on another's runtime, as a prebuilt runtime would package it. See inner.sh.
 run_one cli-prebuilt "$K/examples/cli"
 run_one stdlib-prebuilt "$K/examples/stdlib"
 run_one json-gem-prebuilt "$K/examples/json-gem" "json 3.1's Ruby files on Ruby's json 2.18 extension"
 run_one cext-prebuilt "$K/examples/cext" "the gems' extensions aren't in the runtime"
 # What a smaller OpenSSL could break: digests, ciphers, keys and TLS, against itself.
-if wanted tls && [ -f "$OUT/stdlib" ]; then
-  if docker run --rm --platform "$PLATFORM" --tmpfs /tmp:exec -e CRATE_DEBUG_EVAL="$(cat "$K/experiments/tls.rb")" "koh-test-stdlib$S" 2>&1 | tail -1 | grep -q 'tls check passed'; then
-    PASS=$((PASS+1)); row tls ok - - - ""
-  else FAIL=$((FAIL+1)); row tls FAIL - - - "see experiments/tls.rb"; fi
+expect_line() {  # <row> <wanted last line> <docker run args...>
+  local name=$1 want=$2; shift 2
+  if [ "$(docker run --rm --platform "$PLATFORM" "$@" 2>&1 | tail -1)" = "$want" ]; then PASS=$((PASS+1)); row "$name" ok - - - ""
+  else FAIL=$((FAIL+1)); row "$name" FAIL - - - "wanted: $want"; fi
+}
+if wanted tls && [ -f "$OUT/tls" ]; then
+  docker build --platform "$PLATFORM" -q -f "$K/docker/Dockerfile.out" --build-arg APP=tls -t "koh-test-tls$S" "$OUT" >/dev/null
+  expect_line tls 'tls check passed' --tmpfs /tmp:exec "koh-test-tls$S"
+fi
+HELLO=$(cat "$K/examples/hello/koh.expect" | tail -1)
+HELLO_ARGS=$(cat "$K/examples/hello/koh.args" 2>/dev/null || true)
+if [ -f "$OUT/hello" ]; then
+  # A shipped binary must not run code from its environment.
+  if wanted no-debug-eval; then
+    # shellcheck disable=SC2086
+    expect_line no-debug-eval "$HELLO" -e KOH_DEBUG_EVAL='puts "evaluated"' "koh-test-hello$S" $HELLO_ARGS
+  fi
+  # Without /proc, as in a chroot: the binary still has to find itself.
+  if wanted no-proc; then
+    printf 'FROM alpine:3.22\nCOPY hello /x/hello\nENTRYPOINT ["chroot", "/x", "/hello"]\n' | docker build --platform "$PLATFORM" -q -f - -t "koh-test-noproc$S" "$OUT" >/dev/null
+    # shellcheck disable=SC2086
+    expect_line no-proc "$HELLO" "koh-test-noproc$S" $HELLO_ARGS
+  fi
+  # A truncated or damaged file says so, rather than crashing.
+  if wanted bad-file; then
+    BAD=$TMP/bad; mkdir -p "$BAD"
+    perl -e 'open(F,"<:raw",$ARGV[0]); local $/; my $b=<F>; print substr($b,0,length($b)-16), pack("Q<", 0xFFFFFFFFFF), "KOHAKUDB"' "$OUT/hello" > "$BAD/hello"
+    chmod +x "$BAD/hello"
+    docker build --platform "$PLATFORM" -q -f "$K/docker/Dockerfile.out" --build-arg APP=hello -t "koh-test-bad$S" "$BAD" >/dev/null
+    docker run --rm --platform "$PLATFORM" "koh-test-bad$S" > "$TMP/bad.out" 2>&1; rc=$?
+    if [ "$rc" = 70 ] && grep -q 'truncated or damaged' "$TMP/bad.out"; then PASS=$((PASS+1)); row bad-file ok - - - ""
+    else FAIL=$((FAIL+1)); row bad-file FAIL - - - "exit $rc: $(head -1 "$TMP/bad.out" | cut -c1-80)"; fi
+  fi
+fi
+# Under a sandbox that refuses memfd_create, packed files become unlinked temporary files.
+if wanted no-memfd && [ -f "$OUT/vfs" ]; then
+  printf '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["memfd_create"],"action":"SCMP_ACT_ERRNO","errnoRet":1}]}' > "$TMP/seccomp.json"
+  expect_line no-memfd "$(tail -1 "$K/test/apps/vfs/koh.expect")" --security-opt "seccomp=$TMP/seccomp.json" --tmpfs /tmp:exec "koh-test-vfs$S"
+  # With nowhere for them to go, it says what to do about it.
+  if docker run --rm --platform "$PLATFORM" --security-opt "seccomp=$TMP/seccomp.json" --read-only "koh-test-vfs$S" 2>&1 | grep -q 'Set TMPDIR'; then PASS=$((PASS+1)); row no-memfd-no-tmp ok - - - ""
+  else FAIL=$((FAIL+1)); row no-memfd-no-tmp FAIL - - - "no message about TMPDIR"; fi
 fi
 echo
 echo "$PASS passed, $FAIL failed, $KNOWN known"

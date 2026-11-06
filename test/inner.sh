@@ -23,7 +23,7 @@ for app in /apps/*/; do
   [ -f "$app/koh.gems" ] || continue
   case " ${ONLY:-$name} " in *" $name "*) ;; *) continue ;; esac
   log=/out/$name.build.log
-  if ( cd "$app" && prepare ) > "$log" 2>&1 && APPS=$name sh /spike/build.sh >> "$log" 2>&1; then
+  if ( cd "$app" && prepare ) > "$log" 2>&1 && APPS=$name sh /koh/platform/linux/build.sh >> "$log" 2>&1; then
     echo "built $name"
   else
     echo "BUILD FAILED $name"; tail -15 "$log"
@@ -34,9 +34,7 @@ done
 # involved. hello's runtime carries every extension in Ruby and no gem's.
 on_hello() {  # <app> <output>
   [ -f /w/hello.runtime ] && [ -f "/w/$1.db" ] || return 0
-  cat /w/hello.runtime "/w/$1.db" > "/out/$2"
-  ruby -e 'print [File.size(ARGV[0])].pack("Q<"), "CRATEDB1"' "/w/$1.db" >> "/out/$2"
-  chmod +x "/out/$2"
+  ruby /koh/bin/koh-pack join /w/hello.runtime "/w/$1.db" "/out/$2"
 }
 on_hello cli cli-prebuilt
 on_hello stdlib stdlib-prebuilt

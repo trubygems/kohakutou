@@ -1,1 +1,1 @@
-puts "hello from Ruby #{RUBY_VERSION}: #{ARGV.join(%q( ))}"
+puts "hello from Ruby: #{ARGV.join(%q( ))}"

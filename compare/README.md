@@ -70,7 +70,7 @@ tools show it from three sides:
 - Kompo links extensions per app, but keeps Ruby's own json and psych. `pact_broker` 2.120 and later
   require json 2.19.9 or later and Ruby 4.0.9 has 2.18, so json 3.1's Ruby files load over 2.18's native
   code and the broker crashes at startup. It's the same crash Kohakutou hit with one shared runtime, which
-  `drop_stdlib_ext` in `spike/build.sh` now fixes by letting a gem replace Ruby's copy. An older
+  `drop_stdlib_ext` in `platform/linux/build.sh` now fixes by letting a gem replace Ruby's copy. An older
   `pact_broker` gets around it, but then psych 5.5's Ruby files over Ruby's 5.3 native code make
   `YAML.load_file` return nil, with no error at that point. Holding both at Ruby's versions works, at the
   cost of running a `pact_broker` three releases behind.

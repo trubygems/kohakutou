@@ -1,6 +1,6 @@
 # What Ruby sees of the packed filesystem. Prints only failures and a final count, so the output is the
 # same on every platform. `known` marks a problem from the spike report, and fails once it's fixed.
-ROOT = File.expand_path('/__crate__/app')
+ROOT = File.expand_path('/__koh__/app')
 MAIN = "#{ROOT}/main.rb"
 DATA_TXT = "#{ROOT}/data/hello.txt"
 WINDOWS = RUBY_PLATFORM.match?(/mingw|mswin/)
@@ -69,17 +69,30 @@ t('each_child') { Dir.each_child("#{ROOT}/lib").to_a.sort == ['koh_auto.rb', 'ko
 t('empty? and open and rewind') do
   Dir.open("#{ROOT}/data") { |d| a = d.read; d.rewind; d.read == a && !Dir.empty?(d.path) }
 end
-t('root lists the db') { Dir.children('/__crate__').include?('app') }
+t('root lists the db') { Dir.children('/__koh__').include?('app') }
 t('glob') { Dir.glob("#{ROOT}/lib/*.rb").size == 3 }
 t('recursive glob') { Dir.glob("#{ROOT}/**/*.txt").size == 3 }
 t('glob with base') { Dir.glob('*.txt', base: "#{ROOT}/data").sort == ['empty.txt', 'hello.txt'] }
 t('glob with braces') { Dir["#{ROOT}/data/{hello,empty}.txt"].size == 2 }
 t('find') { require 'find'; Find.find("#{ROOT}/data").count > 4 }
 t('many directories open in turn') { 600.times { Dir.open(ROOT, &:read) }; true }
-t('many directories open at once') { ds = 100.times.map { Dir.open(ROOT) }; ds.each(&:close); ds.size == 100 }
+# An open directory holds a descriptor, as a real one does, and macOS services start with a limit of 256.
+t('many directories open at once') do
+  if defined?(Process::RLIMIT_NOFILE)
+    soft, hard = Process.getrlimit(Process::RLIMIT_NOFILE)
+    Process.setrlimit(Process::RLIMIT_NOFILE, [1024, hard].min, hard) if soft < 1024
+  end
+  ds = []
+  begin
+    300.times { ds << Dir.open(ROOT) }
+    ds.all?(&:read)
+  ensure
+    ds.each(&:close)
+  end
+end
 
 # Paths
-t('expand_path') { File.expand_path('../x', ROOT).end_with?('/__crate__/x') }
+t('expand_path') { File.expand_path('../x', ROOT).end_with?('/__koh__/x') }
 t('realpath') { File.realpath(MAIN) == MAIN }
 t('realpath through ..') { File.realpath("#{ROOT}/../app") == ROOT }
 
@@ -89,7 +102,7 @@ t('chdir') do
 end
 t('stat of the current directory') { Dir.chdir(ROOT) { File.stat(Dir.pwd).directory? && File.stat('.').directory? } }
 t('glob relative to it') { Dir.chdir("#{ROOT}/data") { Dir.glob('*.txt').size == 2 } }
-t('chdir comes back') { !Dir.pwd.include?('__crate__') }
+t('chdir comes back') { !Dir.pwd.include?('__koh__') }
 t('chdir to nothing') { refused { Dir.chdir("#{ROOT}/nope") } }
 
 # Refusals: it's read only, and these come from the OS or the VFS as a system call error.
@@ -98,9 +111,49 @@ t('write') { refused { File.write("#{ROOT}/new.txt", 'x') } }
 t('overwrite') { refused { File.write(DATA_TXT, 'x') } }
 t('open to append') { refused { File.open(DATA_TXT, 'a') { |f| f << 'x' } } }
 t('mkdir') { refused { Dir.mkdir("#{ROOT}/new") } }
+t('mkdir of what exists') { begin; Dir.mkdir(ROOT); false; rescue Errno::EEXIST, Errno::EACCES; true; end }
 t('rmdir') { refused { Dir.rmdir("#{ROOT}/lib") } }
 t('unlink') { refused { File.unlink(DATA_TXT) } }
 t('rename') { refused { File.rename(DATA_TXT, "#{ROOT}/data/moved.txt") } }
+t('chmod') { refused { File.chmod(0o644, DATA_TXT) } }
+t('truncate') { refused { File.truncate(DATA_TXT, 0) } }
+t('utime') { refused { File.utime(Time.now, Time.now, DATA_TXT) } }
+t('symlink') { refused { File.symlink('/tmp', "#{ROOT}/link") } }
+t('link') { refused { File.link(DATA_TXT, "#{ROOT}/data/hard") } }
+unless WINDOWS  # Windows refuses these with its own errors, from the OS
+  ro = ->(&b) { begin; b.call; false; rescue Errno::EROFS; true; end }
+  t('the errors of a read-only filesystem') do
+    [-> { Dir.mkdir("#{ROOT}/new") }, -> { Dir.rmdir("#{ROOT}/lib") }, -> { File.unlink(DATA_TXT) }, -> { File.rename(DATA_TXT, "#{ROOT}/x") },
+     -> { File.chmod(0o644, DATA_TXT) }, -> { File.chown(nil, nil, DATA_TXT) }, -> { File.truncate(DATA_TXT, 0) }, -> { File.write(DATA_TXT, 'x') }].all? { |f| ro.call(&f) }
+  end
+  t('a missing file is missing, not read-only') { begin; File.unlink("#{ROOT}/nope"); false; rescue Errno::ENOENT; true; end }
+  t('moving into the db is refused') { File.write('/tmp/koh-vfs-move', 'x'); ro.call { File.rename('/tmp/koh-vfs-move', "#{ROOT}/x") } }
+  t('nothing reaches the real root through a directory descriptor') do
+    before = File.stat('/').mode
+    File.open(ROOT) { |f| ro.call { f.chmod(0o777) } } && File.stat('/').mode == before
+  end
+end
+
+# Descriptors
+t('fstat of an open file agrees with stat') do
+  File.open(DATA_TXT) { |f| s = File.stat(DATA_TXT); f.stat.mtime == s.mtime && f.stat.size == s.size && (WINDOWS || f.stat.mode == s.mode) }
+end
+t('an open directory is a directory') { File.open(ROOT) { |f| f.stat.directory? } }
+t('a duplicate of an open directory is too') { File.open(ROOT) { |f| f.dup.stat.directory? } }
+t('reading an open directory is refused') { File.open(ROOT) { |f| refused { f.read } } }
+unless WINDOWS
+  t('EISDIR') { begin; File.read(ROOT); false; rescue Errno::EISDIR; true; end }
+  t('Dir#fileno') { Dir.open(ROOT) { |d| d.fileno >= 0 } }
+  t('Dir#chdir') { Dir.open(ROOT) { |d| d.chdir { Dir.pwd == ROOT && File.exist?('main.rb') } } }
+  t('Dir.fchdir') { Dir.open(ROOT) { |d| Dir.fchdir(d.fileno) { Dir.pwd == ROOT } } }
+  t('Dir#chdir back out to a real directory') { Dir.open('/tmp') { |d| Dir.chdir(ROOT) { d.chdir { Dir.pwd == File.realpath('/tmp') } } } }
+  t('out of the db with ..') { Dir.chdir('/tmp') { Dir.chdir('/__koh__') { Dir.chdir('..') { Dir.pwd == '/' } } } }
+  t('a real descriptor under a packed cwd') do
+    File.write('/tmp/koh-vfs-fd', 'real')
+    File.open('/tmp/koh-vfs-fd') { |f| Dir.chdir(ROOT) { f.stat.size == 4 && f.read == 'real' } }
+  end
+  t('openat through a packed directory') { Dir.open(ROOT) { |d| d.children.include?('main.rb') } }
+end
 
 # The real filesystem still works beside it
 t('real files') do
@@ -143,12 +196,14 @@ t('no fd leak') do
 end
 
 # Known problems, from the spike report
-known('reading a directory is refused') { refused { File.read(ROOT) } }
-# These two only show in a bare image: the build machine has a Ruby at that path, and a Mac has a passwd.
+t('reading a directory is refused') { refused { File.read(ROOT) } }
+# This only shows in a bare image, as the build machine has a Ruby at that path. See test/apps/selfruby.
 LINUX = RUBY_PLATFORM.include?('linux')
 known('RbConfig.ruby is a real file', LINUX) { require 'rbconfig'; File.exist?(RbConfig.ruby) }
-known('Etc.getlogin works with no passwd', LINUX) { require 'etc'; Etc.getlogin.is_a?(String) }
-known('GEM_PATH stays out of child processes') { !ENV.key?('GEM_PATH') }
+t('Etc.getlogin with no passwd') { require 'etc'; Etc.getlogin; true }
+t('GEM_PATH stays out of child processes') { Gem.path; !ENV.key?('GEM_PATH') }
+t('RubyGems still finds packed gems') { Gem.path.include?(File.expand_path('/__koh__')) }
+t('a debug eval in the environment does nothing') { !File.read('/__koh__/__boot.rb').include?('KOH_DEBUG_EVAL') }
 
 abort("vfs: failed after #{$checks} checks") if $failed
 puts "vfs: #{$checks} checks passed"

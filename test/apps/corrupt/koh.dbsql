@@ -1,0 +1,2 @@
+-- A file damaged inside the database must fail to read, not read as an empty file.
+update files set contents = x'00' where path = 'app/data.txt';

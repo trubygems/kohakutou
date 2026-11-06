@@ -15,4 +15,4 @@ end
 require 'puma/cli'
 port = ENV.fetch('PORT', '9292')
 Puma::CLI.new(['--bind', "tcp://0.0.0.0:#{port}", '--threads', '0:8', '--environment', 'production',
-               '/__crate__/app/config.ru', *ARGV]).run
+               '/__koh__/app/config.ru', *ARGV]).run

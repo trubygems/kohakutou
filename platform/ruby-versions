@@ -1,0 +1,5 @@
+# The Ruby versions Kohakutou builds with, read by every platform's build. KOH_RUBY_SERIES picks a
+# line, default 4.0. Update a version and its checksum together, on purpose.
+# series  version  sha256 of the .tar.gz
+4.0 4.0.9 c35350682ff050b79702d57ade4516e7336063f510155d19fb2fb5b3f3909511
+3.4 3.4.12 5e5d85ad93b0adcccbad47733680f4892bd0078e3342437f7babce01c1872479

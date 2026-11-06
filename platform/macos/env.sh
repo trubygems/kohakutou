@@ -1,0 +1,16 @@
+# Sourced by the macOS scripts, with K set to the repository's root. Sets:
+#   V, SHA  the Ruby version for KOH_RUBY_SERIES (default 4.0), from ../ruby-versions, and its checksum
+#   M       the work directory, default one per architecture and series, as Ruby's prefix is fixed inside it
+#   MACOSX_DEPLOYMENT_TARGET  the oldest macOS to build for, or KOH_MACOS_MIN. arm64 Macs start at 11. x86-64 stays
+#           at 13 until a runner that old can show an older target works. Under Rosetta, uname says x86_64.
+#   PATH    the system's directories only
+export KOH_RUBY_SERIES=${KOH_RUBY_SERIES:-4.0}
+V=$(awk -v s="$KOH_RUBY_SERIES" '$1 == s { print $2 }' "$K/platform/ruby-versions")
+SHA=$(awk -v s="$KOH_RUBY_SERIES" '$1 == s { print $3 }' "$K/platform/ruby-versions")
+[ -n "$V" ] || { echo "KOH_RUBY_SERIES=$KOH_RUBY_SERIES isn't in platform/ruby-versions" >&2; exit 1; }
+case $(uname -m) in x86_64) MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-13.0} ;; *) MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-11.0} ;; esac
+export MACOSX_DEPLOYMENT_TARGET
+M=${KOH_WORK:-$HOME/.cache/kohakutou/macos-$(uname -m)-$KOH_RUBY_SERIES}
+# Only what comes with macOS and Xcode's command line tools. Ruby's configure records the tools it finds in rbconfig,
+# which ships in the binaries, and a library found through another package manager would tie them to this machine.
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin

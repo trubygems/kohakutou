@@ -13,7 +13,7 @@ class ExampleApp < Rails::Application
   config.active_record.maintain_test_schema = false if config.active_record.respond_to?(:maintain_test_schema=)
   routes.append { get '/items', to: 'items#index' }
 end
-ENV['DATABASE_URL'] = 'sqlite3:/tmp/rails.sqlite3'
+ENV['DATABASE_URL'] = "sqlite3:#{ENV.fetch('TMPDIR', '/tmp')}/rails.sqlite3"
 ExampleApp.initialize!
 
 ActiveRecord::Schema.verbose = false

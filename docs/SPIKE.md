@@ -18,7 +18,7 @@ have never been built.
 
 Kohakutou compiles Ruby statically, packs stdlib, gems and app into a SQLite database inside the
 executable, and boots from it. The database idea comes from crate. What's new is how the code gets
-loaded: there's no custom loader. The binary intercepts file calls, so `/__crate__/...` looks like a
+loaded: there's no custom loader. The binary intercepts file calls, so `/__koh__/...` looks like a
 read-only filesystem to Ruby, C extensions and OpenSSL alike.
 
 The crate `reboot` branch wasn't worth continuing. Its 61 MB binary failed to start (exit 6, from a
@@ -27,9 +27,11 @@ a new project of about 2,200 lines that keeps the idea and none of the code.
 
 | Path | Purpose |
 |---|---|
-| `spike/` | Linux build, plus the shared packer, boot script and dlopen table generator |
-| `macos/` | Native macOS build, with its own VFS and stub |
-| `windows/` | Native Windows arm64 build, with its own VFS, stub and MSVC shim |
+| `bin/`, `lib/kohakutou/` | The packer and dlopen table generator, behind the `koh-pack` command |
+| `runtime/` | VFS, stub, dlopen table and boot script. Linux and macOS share the C, Windows the rest |
+| `platform/linux/` | Linux build |
+| `platform/macos/` | Native macOS build |
+| `platform/windows/` | Native Windows arm64 build, with its own VFS, stub and MSVC shim |
 | `docker/` | Static musl Ruby image |
 | `experiments/` | Size experiments that aren't in the build, and the checks that judged them |
 | `examples/pact_broker/` | The three test apps and the round trip script |
@@ -164,7 +166,7 @@ Every platform does the same four things in a different way.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| **Ruby** | Static musl, Alpine 3.22 | Static libruby, Homebrew libs | Static, MSYS2 CLANGARM64 |
+| **Ruby** | Static musl, Alpine 3.22 | Static libruby, libraries built from pinned source | Static, MSYS2 CLANGARM64 |
 | **Where the database lives** | Appended to the ELF, read through `/proc/self/exe` | `__KOH,__db` Mach-O section | `.kohdb` PE section |
 | **How calls are intercepted** | `--wrap` on libc | Defines the libc symbols, uses `dlsym(RTLD_NEXT)` | lld `--wrap=__imp_X` on kernel32 imports |
 | **An opened file becomes** | `memfd` | Unlinked temp file | `FILE_FLAG_DELETE_ON_CLOSE` temp file |
@@ -176,8 +178,8 @@ Why each platform is different:
 - **macOS** can't take appended data, because that breaks the arm64 signature. A section can be
   signed. It also needs `getattrlist` and `fgetattrlist` wrapped, which Linux has no equivalent of.
 - **Windows** has no `--wrap` route through libc, since the UCRT calls kernel32 directly, so it wraps
-  the imports. The drive letter is stripped so `C:/__crate__` resolves. A PE section was chosen so
-  Authenticode can work, though signing is untested. `windows/msvcshim.c` supplies the MSVC helpers
+  the imports. The drive letter is stripped so `C:/__koh__` resolves. A PE section was chosen so
+  Authenticode can work, though signing is untested. `platform/windows/msvcshim.c` supplies the MSVC helpers
   that pact_ffi's MSVC archive expects, so no VC++ redistributable is needed.
 
 Parts shared by all three:
@@ -190,7 +192,7 @@ Parts shared by all three:
 - **Roots come from `koh.gems`.** `padrino-core` has to be listed for the broker, as only its Gemfile
   names it. A real tool should resolve from the lockfile.
 - **`dlopen` answers from a table.** `koh.static` lists a library's name and symbol prefix.
-  `spike/dltable.rb` generates the table and `spike/cdl.c` answers `dlopen` and `dlsym` from it, so the
+  `lib/kohakutou/dltable.rb` generates the table and `runtime/cdl.c` answers `dlopen` and `dlsym` from it, so the
   gem needs no changes. On Windows the same applies to `LoadLibraryExA` and `GetProcAddress`.
 - **A CA bundle is packed** unless `KOH_CA=0`, and `SSL_CERT_FILE` points to it unless already set.
 
@@ -202,7 +204,10 @@ Parts shared by all three:
 | `KOH_UPX` | 0 | Compress the runtime with UPX |
 | `KOH_CA` | 1 | Pack the build machine's CA bundle |
 | `KOH_LIBDIR` | `/gems/static-libs` | Where static libraries are found, on Linux |
-| `KOH_WORK` | `~/.cache/kohakutou/macos`, `~/koh` on Windows | Build directory on macOS and Windows |
+| `KOH_WORK` | `~/.cache/kohakutou/macos-<arch>-<series>`, `~/koh` on Windows | Build directory on macOS and Windows |
+| `KOH_RUBY_SERIES` | `4.0` | Which line of `platform/ruby-versions` to build. On Linux, a `--build-arg` of the Ruby image |
+| `KOH_MACOS_MIN` | `11.0`, `13.0` on x86-64 | The oldest macOS a macOS build targets |
+| `KOH_DEBUG` | 0 | Build a binary that runs the Ruby in `KOH_DEBUG_EVAL` and exits. Never for one you ship |
 | `KOH_TRACE` | off | At run time, print each packed file opened to stderr |
 
 ## What the spike taught us
@@ -241,7 +246,7 @@ These took most of the Windows debugging time.
   `CURL_CA_BUNDLE` to `/tmp/jitea.*/…`, and setup-msys2's MSYS2 has a different `/tmp`, giving
   `curl: (77)`. The Windows scripts now unset them.
 - **A clean MSYS2 needs `xz` too**, for `-llzma`. A long-lived VM had hidden that.
-- **Gitea shows nothing from a killed or hung step.** `windows/build-ruby.sh` names the current step,
+- **Gitea shows nothing from a killed or hung step.** `platform/windows/build-ruby.sh` names the current step,
   prints the newest log on failure and writes a heartbeat every minute.
 - **Files go through `docker cp`**, since the job may run in a container whose paths the daemon can't see.
 - **macpine's `win11` and `tr-test` share SSH port 2355**, so an exec can land on the wrong VM. Run
@@ -254,30 +259,27 @@ runner and the `tr-test` VM (attempts 259 and 263–267), and never on `win11` c
 
 **In all builds**
 
-- `RbConfig.ruby` is stale, and a binary that spawns itself reruns the app rather than acting as Ruby.
-- `GEM_PATH` leaks into child processes.
-- `Etc.getlogin` raises where there's no passwd.
+- `RbConfig.ruby` is stale, and a binary that spawns itself reruns the app unless the app opts in to
+  acting as Ruby with `koh.selfruby`. See `test/apps/selfruby`.
 - No YJIT, as the Ruby image has no `rustc`.
-- Thor shows `main.rb` as the program name.
+- Thor shows `main.rb` as the program name unless the app sets `$0`, as `examples/pact_broker/client` does.
 - `client` carries `rbs` and `erb` that it probably doesn't need.
-- `fiddle` is excluded from Ruby's build on every platform, so gems that need it won't load.
-- Reading a directory with `File.read` doesn't fail with `EISDIR` as it would on a real filesystem.
-- Directory calls like `mkdir` pass through to the OS. Under `/__crate__` they fail with `EROFS` on
-  Linux and macOS and a denied error on Windows, rather than through a deliberate rule in the VFS.
+- `fiddle` is excluded from Ruby's build on every platform, so gems that need it won't load. On Windows that includes `win32/registry`. `win32ole` is excluded on Windows too, which only Sequel's ADO adapter uses.
+- `SSL_CERT_FILE` reaches child processes, pointing at a path only Kohakutou binaries can read. It stays
+  because Rust TLS libraries read it with `getenv`.
 
 **In the VFS**
 
-- There are fixed limits: `MAXFD` is 4096 for tracking directory fds, and 256 open directories.
-- The directory registry has an unlocked race.
+- On Windows there are still fixed limits, of 4096 on paths and on fake handles.
 - A file is copied whole into memory or a temp file on open, which is why a virtual open costs ten
   times a real one on macOS.
 
 **On macOS**
 
 - Only ad-hoc signed, with no notarization.
-- The build paths aren't stripped, and the Homebrew OpenSSL path is compiled in.
-- The broker links the system's libiconv and liblzma, so it isn't fully static.
-- The build scripts hard-code `/opt/homebrew`, so they assume arm64.
+- The build paths aren't stripped.
+- Binaries link the system's libSystem, libiconv and libffi, as nothing on a Mac can be fully static.
+- Built for macOS 11 on arm64, and checked at build time, but only ever run on the newest macOS. pactffi's prebuilt library declares 12.0 in about half its objects.
 
 **On Windows**
 
@@ -301,15 +303,15 @@ which is the level to reach.
 
 | | traveling-ruby | Kohakutou today |
 |---|---|---|
-| **Ruby versions** | 3.3.13, 3.4.12, 4.0.9 | 4.0.9 |
+| **Ruby versions** | 3.3.13, 3.4.12, 4.0.9 | 3.4.12, 4.0.9 |
 | **Linux glibc x86-64** | Yes (glibc 2.17+) | Not needed, as static musl runs without glibc; tested in containers only |
 | **Linux glibc arm64** | Yes (glibc 2.17+) | Same |
 | **Linux musl x86-64** | Yes (musl 1.2.2+, Alpine 3.15+) | Emulated in CI only |
 | **Linux musl arm64** | Yes | Yes |
-| **macOS arm64** | Yes (12.2+) | Yes, built for 13.0+, run on one OS version |
-| **macOS x86-64** | Yes | Not built |
+| **macOS arm64** | Yes (12.2+) | Yes, built for 11.0+, run on one OS version. `pactffi` declares 12.0 through its prebuilt library |
+| **macOS x86-64** | Yes | Built for 13.0+, run under Rosetta only, and not since moving to source-built libraries |
 | **Windows x86-64** | Yes (10+) | Not built |
-| **Windows arm64** | Yes (11, Ruby 3.4+) | Yes, on one OS version |
+| **Windows arm64** | Yes (11, Ruby 3.4+) | Yes, on one OS version, Ruby 4.0.9 only |
 | **Native gems** | About 45 prebuilt | Whatever an app needs, tested with nokogiri, puma, sqlite3, pg and json among others |
 | **Packaging tool** | `truby` gem, `truby.yml` | Shell scripts and `koh.gems` |
 | **Reading the lockfile** | Yes, per platform | No |
@@ -337,6 +339,75 @@ Postgres.
 
 ## Todo
 
+### Next, after the restructure
+
+In this order. The ideas under 3 and 4 haven't been measured, so each one needs to earn its place.
+
+**1. Correctness first**
+
+The db format is cheapest to change before anyone has binaries, and the `mmap` work below touches the
+same code.
+
+- [ ] Add a checksum of the contents to the db. The format version is already checked at startup, and
+      `test/apps/corrupt` covers a file cut short, but nothing detects bytes changed in place.
+- [ ] Close the VFS gaps (`seekdir`, `telldir`, `readdir_r`) and write down what the VFS promises.
+- [ ] Run `test/` on Windows and `experiments/unseen.sh` in CI, both listed below.
+
+**2. Layered build images and caches**
+
+A full CI run takes about 29 minutes, nearly all of it rebuilding things that haven't changed. Split the
+build into layers, publish each to Gitea, and rebuild a layer only when its inputs change.
+
+| Layer | Holds | Rebuilds when |
+|---|---|---|
+| Dependencies | Toolchain, zlib, yaml, SQLite, OpenSSL | Base image, pinned versions or flags change |
+| Ruby | Ruby for one series, platform and arch | The layer below, Ruby's version or our patches change |
+| Runtime | Ruby linked with the VFS, ready to package on | The layer below or `runtime/` changes |
+| App | Gems, db and the final binary | Every run |
+
+- [ ] Linux: split `docker/Dockerfile.ruby` into these layers and publish images for amd64 and arm64 to
+      Gitea's container registry.
+- [ ] macOS and Windows: these can't run in containers, so publish the same layers as tarballs to Gitea's
+      package registry, with the same keys and checksums.
+- [ ] Tag each layer with a hash of everything that goes into it: pinned versions, build scripts, patches,
+      flags, `KOH_MACOS_MIN` and the layer below. A date or a branch name can't be trusted as a key.
+- [ ] Have CI pull a layer when its key exists, and otherwise build and publish it.
+- [ ] Rebuild everything from clean on a schedule and compare, so that an input missing from a key shows
+      up as a failure rather than as a stale binary.
+- [ ] Publish from `main` only, so a pull request can't change what later runs pull.
+- [ ] Release the runtime layer as the prebuilt runtime, as it's the same artifact (stage 4 below).
+
+**3. Alternatives to try**
+
+- [ ] Package without a compiler by adding the db to a prebuilt runtime. Linux already appends the db, but
+      macOS links it into `__KOH,__db` and signs afterwards, so it needs a spike on rewriting the Mach-O
+      and re-signing. This only covers pure-Ruby apps and bundled extensions, as other native gems still
+      need a static link.
+- [ ] Use `mmap` instead of copying each file on open, then measure memory and startup.
+- [ ] Pin the Windows toolchain as macOS is pinned: a checksummed `llvm-mingw` release, with dependencies
+      built from source instead of MSYS2's unpinned packages.
+- [ ] Generate the VFS wrappers for each platform from one table of functions, so that one can't be
+      covered on one platform and missed on another. Linux and macOS already share their code, but
+      Windows keeps its own.
+
+**4. Size**
+
+- [ ] Break down the size of `hello`, 15.4M on macOS, by section before cutting anything.
+- [ ] Then try LTO, a smaller OpenSSL and a smaller `client`, with `test/apps/tls` as a check.
+
+**Not worth pursuing**
+
+- Docker for macOS builds. It can't run the macOS toolchain, and a pinned deployment target does the job.
+- `zig cc` as one cross-compiler. Gem `extconf` scripts assume they run on the target.
+- Replacing the libc-level VFS. It's what lets native extensions and arbitrary Ruby code work unchanged.
+
+**Not yet proven**
+
+- Old Macs. Binaries declare macOS 11 (13 on x86-64) with no weak imports, but have only run on macOS 27.
+  This needs the homelab runners on macOS 13 and earlier.
+- `pactffi` on macOS 11. Its prebuilt library declares macOS 12, so treat 12 as its minimum.
+- macOS x86-64 since the move away from Homebrew, as it hasn't been rebuilt.
+
 ### Now, to finish the spike
 
 Small jobs that make the existing results more trustworthy.
@@ -344,13 +415,14 @@ Small jobs that make the existing results more trustworthy.
 - [ ] Run `experiments/unseen.sh` in CI. It's Docker-based, so Linux only until it's ported.
 - [ ] Add native x86-64 Linux, as it has only run under emulation.
 - [x] Try `pg` with static libpq. It works on Linux, see [`examples/pg`](../examples/pg).
-- [ ] Make `mkdir`, `rmdir`, `unlink` and `rename` return `EROFS` from the VFS deliberately, and reading a
-      directory return `EISDIR`.
-- [ ] Run `test/` on macOS and Windows. `run.sh` is Docker-based, and macOS has only been compared by hand.
-- [ ] Lock the directory registry and decide what happens at the fixed VFS limits.
-- [ ] Fix `RbConfig.ruby`, the `GEM_PATH` leak and the Thor program name.
-- [ ] Adopt LTO and custom OpenSSL behind a setting, on Linux first, with `experiments/tls.rb` as a
-      check.
+- [x] Make `mkdir`, `rmdir`, `unlink` and `rename` return `EROFS` from the VFS deliberately, and reading a
+      directory return `EISDIR`. On Linux and macOS, as Windows can't be tested yet.
+- [x] Run `test/` on macOS, with `test/native.sh`.
+- [ ] Run `test/` on Windows.
+- [x] Lock the directory registry and remove the fixed VFS limits, on Linux and macOS.
+- [x] Fix the `GEM_PATH` leak and make `Etc.getlogin` safe with no passwd. `RbConfig.ruby` is opt-in, with
+      `koh.selfruby`.
+- [ ] Adopt LTO and custom OpenSSL behind a setting, on Linux first, with `test/apps/tls` as a check.
 - [ ] Exercise a Rust panic through FFI on Windows.
 - [ ] Run a basic load test on the broker, so the performance figures are more than single runs.
 
@@ -390,19 +462,19 @@ effort, not an estimate.
 - [ ] Resolve gems from `Gemfile.lock`, replacing `koh.gems`.
 - [ ] Add a config file like `truby.yml`: name, bin, targets, Ruby, excluded gems, prune rules and
       size settings.
-- [ ] Merge what the three `cvfs.c` and `stub.c` copies have in common.
+- [x] Merge the Linux and macOS `vfs.c` and `stub.c`. Windows wraps a different API, and keeps its own.
 - [ ] Fail clearly when a gem has no static build, naming the gem and what to do.
 - [ ] Package from a prebuilt runtime without a compiler, with the check described under Decisions. The
       packer also needs Ruby to run, so it has to ship in the tool.
 
 **2. Complete the platform matrix** (medium)
 
-- [ ] macOS x86-64, which needs the `$INODE64` symbol variants in the VFS and a Homebrew path other
-      than `/opt/homebrew`.
+- [ ] macOS x86-64 on a real Intel Mac and in CI. The VFS handles the `$INODE64` variants and the build
+      has no arm64 assumptions, but it has only run under Rosetta.
 - [ ] Windows x86-64, on a real runner. Only arm64 has been done, and pact_ffi's x86-64 archive may
       differ.
-- [ ] Ruby 3.3 and 3.4. Start with a build, since the patches in `windows/build-ruby.sh` are specific
-      to 4.0.9.
+- [x] Ruby 3.4 on Linux and macOS.
+- [x] Ruby 3.4 on Windows.
 - [ ] A distro test matrix for the static Linux binaries, plus stated minimums for macOS and Windows.
 
 **3. Native gem coverage** (large, and the biggest gap)
@@ -433,9 +505,10 @@ effort, not an estimate.
 **6. Hardening** (medium)
 
 - [ ] YJIT, with `rustc` in the Ruby image.
-- [ ] Streaming or `mmap` instead of copying each file on open, and removing the fixed limits.
+- [ ] Streaming or `mmap` instead of copying each file on open, and removing the fixed limits on Windows.
 - [ ] Fuzz the VFS against real file behaviour on each platform.
-- [ ] Have the macOS build own its OpenSSL and strip build paths.
+- [x] Have the macOS build own its OpenSSL.
+- [ ] Strip build paths from the macOS binaries.
 - [ ] Opt-in, per-library shaking, with unseen checks required.
 - [ ] Reduce the size of `client`, such as by dropping `rbs` and `erb`.
 

@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Builds the Linux layers from clean, which the published images otherwise hide: see docker/layers.sh.
+  # Builds every layer from clean, which what's published otherwise hides: see docker/layers.sh and platform/native-layers.sh.
   schedule:
     - cron: '0 3 * * 0'
   workflow_dispatch:
@@ -95,68 +95,72 @@ jobs:
           docker image rm -f "koh-broker$SUFFIX" "koh-client$SUFFIX" "koh-pactffi$SUFFIX" >/dev/null 2>&1 || true
 
   macos:
-    if: ${{ github.event_name != 'schedule' && (!inputs.only || inputs.only == 'macos') }}
+    if: ${{ !inputs.only || inputs.only == 'macos' }}
     name: macos-arm64-ruby-${{ matrix.ruby }}
     runs-on: macos-latest
     timeout-minutes: 150
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
         ruby: ['4.0', '3.4']
     env:
       KOH_RUBY_SERIES: ${{ matrix.ruby }}
+      # Fixed, as Ruby's prefix and the gems' Makefiles hold this path. Not in /tmp, which is a symlink.
+      KOH_WORK: /Users/Shared/koh-${{ matrix.ruby }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Build Ruby
+      # Fetched when published, otherwise built. Only main publishes, as later runs trust these layers.
+      - name: Get Ruby and gems
         env:
-          KOH_WORK: ${{ runner.temp }}/koh
-        run: sh platform/macos/build-ruby.sh
+          KOH_LAYER_PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
+          KOH_LAYER_REBUILD: ${{ github.event_name == 'schedule' && '1' || '' }}
+          KOH_LAYER_USER: ${{ github.actor }}
+          KOH_LAYER_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash platform/native-layers.sh ensure
 
       - name: Build the binaries
-        env:
-          KOH_WORK: ${{ runner.temp }}/koh
         run: sh platform/macos/build.sh
 
       - name: Measure the binaries
-        env:
-          KOH_WORK: ${{ runner.temp }}/koh
         run: sh platform/sizes.sh macos-arm64-ruby-${{ matrix.ruby }} "$KOH_WORK/out"
 
       - name: Round trip
-        env:
-          KOH_WORK: ${{ runner.temp }}/koh
         run: bash platform/macos/roundtrip.sh "$KOH_WORK/out"
 
       - name: Round trip through pact-ffi
-        env:
-          KOH_WORK: ${{ runner.temp }}/koh
         run: |
           "$KOH_WORK/out/pactffi" roundtrip "$KOH_WORK/out"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kohakutou-pact-broker-macos-arm64-ruby-${{ matrix.ruby }}
-          path: ${{ runner.temp }}/koh/out/
+          path: ${{ env.KOH_WORK }}/out/
           if-no-files-found: error
 
       # After the upload, as these binaries go in the same directory.
       - name: Examples and tests
-        env:
-          KOH_WORK: ${{ runner.temp }}/koh
         run: test/native.sh
 
   windows:
-    if: ${{ github.event_name != 'schedule' && (!inputs.only || inputs.only == 'windows') }}
+    if: ${{ !inputs.only || inputs.only == 'windows' }}
     name: windows-arm64-ruby-${{ matrix.ruby }}
     runs-on: windows-11-arm
     timeout-minutes: 150
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
         ruby: ['4.0', '3.4']
     env:
       KOH_RUBY_SERIES: ${{ matrix.ruby }}
+      # Fixed, as the gems' Makefiles hold this path.
+      KOH_WORK: C:/koh-${{ matrix.ruby }}
     defaults:
       run:
         shell: msys2 {0}
@@ -166,6 +170,8 @@ jobs:
       - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
         with:
           msystem: CLANGARM64
+          # Fixed too, as the gems' Makefiles hold MSYS2's include paths.
+          location: C:\koh-msys
           # update: true runs taskkill on everything that loads msys-2.0.dll. That includes the shell a runner was
           # started from over ssh (Git for Windows' sh), and every process the runner starts after that exits 0xC0000142.
           update: false
@@ -186,38 +192,34 @@ jobs:
             mingw-w64-clang-aarch64-libxml2
             mingw-w64-clang-aarch64-libxslt
 
-      - name: Build Ruby
+      # Fetched when published, otherwise built. Only main publishes, as later runs trust these layers.
+      - name: Get Ruby and gems
         env:
-          KOH_WORK: ${{ runner.temp }}/koh
-        run: bash platform/windows/build-ruby.sh
+          KOH_LAYER_PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
+          KOH_LAYER_REBUILD: ${{ github.event_name == 'schedule' && '1' || '' }}
+          KOH_LAYER_USER: ${{ github.actor }}
+          KOH_LAYER_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash platform/native-layers.sh ensure
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: kohakutou-windows-arm64-ruby-${{ matrix.ruby }}-logs
-          path: ${{ runner.temp }}/koh/*.log
+          path: ${{ env.KOH_WORK }}/*.log
           if-no-files-found: ignore
 
       - name: Build the binaries
-        env:
-          KOH_WORK: ${{ runner.temp }}/koh
         run: bash platform/windows/build.sh
 
       - name: Measure the binaries
-        env:
-          KOH_WORK: ${{ runner.temp }}/koh
         run: sh platform/sizes.sh windows-arm64-ruby-${{ matrix.ruby }} "$(cygpath -u "$KOH_WORK")/out"
 
       - name: Round trip
-        env:
-          KOH_WORK: ${{ runner.temp }}/koh
         run: |
           K=$(cygpath -u "$KOH_WORK")
           RUBY=$K/ruby/bin/ruby bash platform/windows/roundtrip.sh "$K/out"
 
       - name: Round trip through pact-ffi
-        env:
-          KOH_WORK: ${{ runner.temp }}/koh
         run: |
           K=$(cygpath -u "$KOH_WORK")
           "$K/out/pactffi.exe" roundtrip "$(cygpath -m "$K/out")"
@@ -225,5 +227,5 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kohakutou-pact-broker-windows-arm64-ruby-${{ matrix.ruby }}
-          path: ${{ runner.temp }}/koh/out/
+          path: ${{ env.KOH_WORK }}/out/
           if-no-files-found: error

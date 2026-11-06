@@ -207,6 +207,9 @@ Parts shared by all three:
 | `KOH_WORK` | `~/.cache/kohakutou/macos-<arch>-<series>`, `~/koh` on Windows | Build directory on macOS and Windows |
 | `KOH_RUBY_SERIES` | `4.0` | Which line of `platform/ruby-versions` to build. On Linux, a `--build-arg` of the Ruby image |
 | `KOH_MACOS_MIN` | `11.0`, `13.0` on x86-64 | The oldest macOS a macOS build targets |
+| `KOH_LAYER_SERVER` | `$GITHUB_SERVER_URL`, else `https://git.local` | The Gitea `platform/native-layers.sh` uses |
+| `KOH_LAYER_PUBLISH` | off | Build missing layers from clean and upload them, with `KOH_LAYER_USER` and `KOH_LAYER_TOKEN`. Only `main` sets it |
+| `KOH_LAYER_REBUILD` | off | Build every layer from clean, ignoring what's published. Uploads nothing |
 | `KOH_DEBUG` | 0 | Build a binary that runs the Ruby in `KOH_DEBUG_EVAL` and exits. Never for one you ship |
 | `KOH_TRACE` | off | At run time, print each packed file opened to stderr |
 
@@ -388,20 +391,57 @@ The limits:
   transitive dependency doesn't reach a build until the key changes or the weekly rebuild runs.
 - Nothing prunes old tags from the registry or old images from the daemon yet.
 
+macOS and Windows can't run in containers, so `platform/native-layers.sh` keeps the same scheme with
+tarballs in Gitea's generic package registry, each with a `.sha256` that says it's complete. macOS has
+`deps -> ruby -> gems`. Windows has `ruby -> gems`, as MSYS2 provides what `deps` builds, so its package
+versions go in the key.
+
+The trees hold absolute paths: Ruby's prefix on macOS, and the gems' Makefiles on both, which on Windows
+also name MSYS2's includes. So CI uses fixed directories, `/Users/Shared/koh-<series>` and
+`C:/koh-<series>`, with MSYS2 at `C:/koh-msys`, and the work directory is in the key.
+
+Measured on an arm64 Mac with Ruby 4.0, against a local stand-in for the registry:
+
+| Step | Time |
+|---|---|
+| Build all three layers from clean, and upload them | 4 min 35 s |
+| Restore all three from tarballs | 11 s |
+| `ensure` with everything already there | 0.3 s |
+| Pact binaries, on a restored tree | 18 s |
+| Examples and tests, on a restored tree | 50 s |
+
+The tarballs are 6 MB, 97 MB and 104 MB. In CI, Ruby and gem installs took about 9.5 of macOS's 11 minutes
+and 11 of Windows's 17, so that's what this should save. MSYS2's setup, about 3 minutes, stays.
+
+The limits on these two platforms:
+
+- There's no prebuilt runtime, as the link puts the db inside the binary. Every app links, and gems is the
+  top layer. Removing that link is the first item of "Alternatives to try" below.
+- Rubygems cleans up after installing, so each link recompiles the gems' extensions with `make`. This is
+  in the times above.
+- The tests' gems aren't in a layer, as they take about a minute and would need their own key.
+- The Windows `ruby` key moves whenever an MSYS2 package updates, until that toolchain is pinned (below).
+- The Windows half hasn't run yet, as only CI can run it. The script's shared code is what was tested on macOS.
+- Whether the job token can upload, and whether Gitea's size limits allow these tarballs, is only proved by
+  a run on `main`. Reading needs no credentials.
+- If a run dies between its two uploads, the tarball stays without its checksum. Later runs on `main` warn
+  and rebuild until that package version is deleted, and other runs ignore it.
+
 - [x] Linux: split `docker/Dockerfile.ruby` into these layers.
 - [ ] Linux: publish images for amd64 and arm64 to Gitea's container registry. The publish step is written
       and anonymous pulls work, but whether the job token can push is only proved by a run on `main`.
-- [ ] macOS and Windows: these can't run in containers, so publish the same layers as tarballs to Gitea's
-      package registry, with the same keys and checksums.
+- [ ] macOS and Windows: publish the same layers as tarballs to Gitea's package registry. The script and CI
+      steps are written and macOS is tested against a stand-in, but neither has run in CI or published yet.
+- [ ] Run the macOS layers on x86-64 too, once those runners are added.
 - [x] Linux: tag each layer with a hash of everything that goes into it and the layer below. A date or a
       branch name can't be trusted as a key.
-- [ ] macOS: do the same, with `KOH_MACOS_MIN` in the key.
+- [x] macOS: do the same, with `KOH_MACOS_MIN` in the key.
 - [x] Have CI pull a layer when its key exists, and otherwise build it, publishing only from `main`.
-- [x] Rebuild every Linux layer from clean each week and run the tests on it, so that drift upstream shows
-      up as a failure. This doesn't compare the result with the published layers, so an input missing from
-      a key can still go unnoticed.
+- [x] Rebuild every layer from clean each week and run the tests on it, so that drift upstream shows up as a
+      failure. This doesn't compare the result with the published layers, so an input missing from a key can
+      still go unnoticed.
 - [x] Publish from `main` only, so a pull request can't change what later runs pull.
-- [ ] Prune old tags from the registry and old images from the daemon.
+- [ ] Prune old tags and package versions from the registry, and old images from the daemon.
 - [ ] Release the runtime layer as the prebuilt runtime, as it's the same artifact (stage 4 below).
 
 **3. Alternatives to try**

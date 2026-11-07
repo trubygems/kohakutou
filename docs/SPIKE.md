@@ -454,8 +454,15 @@ the round trips and the tests, plus about 2 minutes of MSYS2 setup on Windows.
       failure. This doesn't compare the result with the published layers, so an input missing from a key can
       still go unnoticed.
 - [x] Publish from `main` only, so a pull request can't change what later runs pull.
-- [ ] Prune old tags and package versions from the registry, and old images from the daemon.
-- [ ] Release the runtime layer as the prebuilt runtime, as it's the same artifact (stage 4 below).
+- [ ] Prune old tags and package versions from the registry, and old images from the daemon. Not started. The
+      suggested rule is to keep the newest 2 versions of each layer, per Ruby series and platform, in both
+      `kohakutou-build` and `kohakutou-layers`. It should be a dry run unless told to delete, as deleting is
+      permanent, and it needs `PACKAGES_TOKEN` to list packages. Gitea's age-based cleanup rules don't fit, as
+      a layer that hasn't changed in a while is old but still current.
+- [ ] Release the runtime layer as the prebuilt runtime, as it's the same artifact (stage 4 below). A `rel-*`
+      tag now runs `.github/workflows/release-runtime.yml`, which attaches each Linux runtime with
+      `manifest.json` and `SHA256SUMS`, and fails unless `main` has published that runtime. No release has been
+      made yet. Nothing downloads these yet either, as packaging still expects the image.
 
 **3. Alternatives to try**
 

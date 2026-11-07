@@ -1,0 +1,32 @@
+name: Release runtime
+
+on:
+  push:
+    tags: ['rel-*']
+  # Collects the files and keeps them as an artifact, without releasing anything.
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Collect the runtimes
+        run: bash platform/linux/release-runtime.sh collect dist
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: kohakutou-runtimes
+          path: dist/
+          if-no-files-found: error
+
+      - name: Release them
+        if: github.event_name == 'push'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash platform/linux/release-runtime.sh publish dist "$GITHUB_REF_NAME"

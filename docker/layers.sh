@@ -6,6 +6,7 @@
 #                -> gems-test     the examples' and test apps' gems
 #
 # usage: layers.sh key <layer>             prints the layer's key
+#        layers.sh ref <layer>             prints the image the layer would be published as
 #        layers.sh ensure <layer>...       prints KOH_IMAGE_<LAYER>=<image> for each, for $GITHUB_ENV
 #
 # A key hashes everything going into the layer, and the key of the layer below. A published image is
@@ -110,6 +111,7 @@ ensure() {
 cmd=${1:-}; shift || true
 case "$cmd" in
   key) key "${1:?usage: layers.sh key <layer>}" ;;
+  ref) echo "$REGISTRY:$(tag "${1:?usage: layers.sh ref <layer>}")" ;;
   ensure)
     [ $# -gt 0 ] || { echo "usage: layers.sh ensure <layer>..." >&2; exit 2; }
     for layer in "$@"; do ensure "$layer"; done
@@ -118,5 +120,5 @@ case "$cmd" in
       echo "KOH_IMAGE_$name=${!var}"
     done
     ;;
-  *) sed -n '2,8p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,10p' "$0" >&2; exit 2 ;;
 esac

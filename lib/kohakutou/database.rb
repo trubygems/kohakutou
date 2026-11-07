@@ -17,7 +17,7 @@ module Kohakutou
     #        only one file is in memory at a time.
     def self.write(out, rows, user_version:)
       require 'zlib'
-      File.open(out, 'wb') { |io| new(io, user_version).write(rows) }
+      File.open(out, 'wb+') { |io| new(io, user_version).write(rows) }
     end
 
     def initialize(io, user_version)
@@ -29,10 +29,15 @@ module Kohakutou
       root = tree(rows.sort_by { |path, _, _| path.b }.map { |path, size, contents| cell(path.b, size, contents.call) })
       @io.pwrite(first_page(root), 0)
       @io.truncate(@pages * PAGE)
+      # Checksum everything but application_id (bytes 68..71) itself, streamed so a packed
+      # database can be arbitrarily large without doubling memory.
       @io.flush
-      body = File.binread(@io.path)
-      checksum = Zlib.crc32(body.byteslice(0, 68))
-      checksum = Zlib.crc32(body.byteslice(72), checksum)
+      @io.pos = 0
+      checksum = Zlib.crc32(@io.read(68))
+      @io.pos = 72
+      while (chunk = @io.read(1 << 20))
+        checksum = Zlib.crc32(chunk, checksum)
+      end
       @io.pwrite([checksum].pack('N'), 68)
       @io.flush
     end

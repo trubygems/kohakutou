@@ -5,7 +5,8 @@ elif command -v brew >/dev/null 2>&1; then
   brew install postgresql@14 >/dev/null
 fi && :
 # Build the pg gem against the libpq installation.
-GEMSDIR=${GEMS:-${M:+$M/gems}}; GEMSDIR=${GEMSDIR:-/gems}
+M=${KOH_WORK:-${HOME}/.cache/kohakutou/macos-$(uname -m)-${KOH_RUBY_SERIES:-4.0}}
+GEMSDIR=${GEMS:-$M/gems}
 if command -v brew >/dev/null 2>&1; then
   PG_CONFIG="$(brew --prefix postgresql@14)/bin/pg_config"
   gem install --no-document --install-dir "$GEMSDIR" --platform ruby pg -v 1.7.0 -- \

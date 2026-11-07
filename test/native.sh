@@ -68,7 +68,7 @@ for d in "$STAGE"/*/; do
   if [ "$name" != pg ] && { [ -f "$d/koh.service" ] || [ -f "$d/koh.libs" ]; }; then SKIP=$((SKIP+1)); row "$name" skip - "needs a service or libraries from Docker"; continue; fi
   if ! ( cd "$d" && prepare ) > "$log" 2>&1 || ! APPS=$name sh "$K/platform/macos/build.sh" >> "$log" 2>&1; then
     if [ -f "$d/koh.known" ]; then KNOWN=$((KNOWN+1)); row "$name" known - "not built: $(cat "$d/koh.known")"
-    else fail "$name" "not built, see $log"; fi
+    else fail "$name" "not built, see $log"; tail -40 "$log"; fi
     continue
   fi
   bin=$OUT/$name; mib=$(awk -v b="$(wc -c < "$bin")" 'BEGIN{printf "%.1fM", b/1048576}')

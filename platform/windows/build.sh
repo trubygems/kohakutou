@@ -19,6 +19,7 @@ unset GEM_HOME GEM_PATH RUBYOPT RUBYLIB
 unset SSL_CERT_FILE CURL_CA_BUNDLE
 export PATH=$(cygpath -u "$M")/ruby/bin:$PATH
 set -e
+set -x
 RB=$M/ruby-$(ruby -e 'print RUBY_VERSION'); LIBRUBY=$(ruby -e 'print RbConfig::CONFIG["LIBRUBY_A"]')
 echo "ruby interpreter:"; command -v ruby || true; ruby -v || true
 echo "ruby dependencies:"

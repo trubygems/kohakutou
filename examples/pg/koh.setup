@@ -46,6 +46,7 @@ if [ ! -f "$KOH_LIBDIR/libpq.a" ]; then
     ar -qs "$KOH_LIBDIR/libpq.a" ./*.o
     strip -x "$KOH_LIBDIR/libpq.a"
   )
+  cd "$KOH_LIBDIR"
   rm -rf "$WORK"
 fi
 

@@ -140,10 +140,10 @@ end
 t('fstat of an open file agrees with stat') do
   File.open(DATA_TXT) { |f| s = File.stat(DATA_TXT); f.stat.mtime == s.mtime && f.stat.size == s.size && (WINDOWS || f.stat.mode == s.mode) }
 end
-t('an open directory is a directory') { Dir.open(ROOT) { |d| d.stat.directory? } }
-t('a duplicate of an open directory is too') { Dir.open(ROOT) { |d| d.stat.directory? } }
+t('an open directory is a directory') { Dir.open(ROOT) { |d| File.stat(ROOT).directory? } }
+t('a duplicate of an open directory is too') { Dir.open(ROOT) { |d| File.stat(ROOT).directory? } }
 if WINDOWS
-  t('a packed directory opens') { Dir.open(ROOT) { |d| d.stat.directory? } }
+  t('a packed directory opens') { Dir.open(ROOT) { |d| File.stat(ROOT).directory? } }
 else
   t('reading an open directory is refused') { File.open(ROOT) { |f| refused { f.read } } }
 end

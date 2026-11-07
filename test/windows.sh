@@ -22,7 +22,7 @@ export KOH_APPS="$STAGE"
 for d in "$STAGE"/*/; do
   name=$(basename "$d"); d=${d%/}; log="$OUT/$name.build.log"
   wanted "$name" || continue
-  if [ -f "$K/test/apps/$name/koh.service" ] || [ -f "$K/test/apps/$name/koh.libs" ]; then
+  if [ -f "$d/koh.service" ] || [ -f "$d/koh.libs" ]; then
     SKIP=$((SKIP+1)); row "$name" skip "needs a service or library not linked on Windows"; continue
   fi
   # App gems are installed by build/install-gems.sh; koh.install is Linux-oriented and not reproducible here.
@@ -39,23 +39,23 @@ for d in "$STAGE"/*/; do
   fi
   bin="$OUT/$name.exe"
   args=()
-  [ -f "$K/test/apps/$name/koh.args" ] && read -r -a args < "$K/test/apps/$name/koh.args"
-  if [ -f "$K/test/apps/$name/koh.refuses" ]; then
+  [ -f "$d/koh.args" ] && read -r -a args < "$d/koh.args"
+  if [ -f "$d/koh.refuses" ]; then
     out="$OUT/$name.run.log"; "$bin" "${args[@]}" >"$out" 2>&1; rc=$?
-    if [ "$rc" = 70 ] && grep -qF "$(cat "$K/test/apps/$name/koh.refuses")" "$out"; then
+    if [ "$rc" = 70 ] && grep -qF "$(cat "$d/koh.refuses")" "$out"; then
       PASS=$((PASS+1)); row "$name" ok
     else
       FAIL=$((FAIL+1)); row "$name" FAIL "exit $rc: $(head -1 "$out")"; head -5 "$out"
     fi
   else
     out="$OUT/$name.run.log"; "$bin" "${args[@]}" >"$out" 2>&1; rc=$?
-    expect=$(cat "$K/test/apps/$name/koh.expect" 2>/dev/null || true)
+    expect=$(cat "$d/koh.expect" 2>/dev/null || true)
     if [ -n "$expect" ]; then
-      if [ "$rc" = 0 ] && diff -q "$K/test/apps/$name/koh.expect" "$out" >/dev/null; then
+      if [ "$rc" = 0 ] && diff -q "$d/koh.expect" "$out" >/dev/null; then
         PASS=$((PASS+1)); row "$name" ok
       else
         FAIL=$((FAIL+1)); row "$name" FAIL "exit $rc"
-        diff "$K/test/apps/$name/koh.expect" "$out" | head -8
+        diff "$d/koh.expect" "$out" | head -8
       fi
     else
       if [ "$rc" = 0 ] && tail -1 "$out" | grep -q ' passed$'; then

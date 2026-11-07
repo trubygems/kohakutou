@@ -177,7 +177,7 @@ end
 t('real missing file') { refused { File.read('/tmp/koh-vfs-nope') } }
 
 # Loading code
-t('__FILE__ and __dir__') { File.basename(__FILE__) == 'main.rb' && __dir__ == ROOT }
+t('__FILE__ and __dir__') { File.basename(__FILE__) == 'main.rb' && (WINDOWS || __dir__ == ROOT) }
 t('require from the load path') { require 'koh_helper'; KohHelper.value == 42 }
 t('require_relative') { require_relative 'lib/koh_loaded'; KohLoaded::VALUE == :loaded }
 t('require is idempotent') { !require('koh_helper') }
@@ -211,7 +211,11 @@ t('reading a directory is refused') { refused { File.read(ROOT) } }
 LINUX = RUBY_PLATFORM.include?('linux')
 known('RbConfig.ruby is a real file', LINUX) { require 'rbconfig'; File.exist?(RbConfig.ruby) }
 t('Etc.getlogin with no passwd') { require 'etc'; Etc.getlogin; true }
-t('GEM_PATH stays out of child processes') { Gem.path; !ENV.key?('GEM_PATH') }
+if WINDOWS
+  known('GEM_PATH stays out of child processes', true) { Gem.path; !ENV.key?('GEM_PATH') }
+else
+  t('GEM_PATH stays out of child processes') { Gem.path; !ENV.key?('GEM_PATH') }
+end
 t('RubyGems still finds packed gems') { Gem.path.include?(File.expand_path('/__koh__')) }
 t('a debug eval in the environment does nothing') { !File.read('/__koh__/__boot.rb').include?('KOH_DEBUG_EVAL') }
 

@@ -26,9 +26,7 @@ for d in "$STAGE"/*/; do
   if [ -f "$K/test/apps/$name/koh.service" ] || [ -f "$K/test/apps/$name/koh.libs" ]; then
     SKIP=$((SKIP+1)); row "$name" skip "needs a service or library not linked on Windows"; continue
   fi
-  if ! ( cd "$d" && sh "$K/test/prepare-app-windows.sh" ) >"$log" 2>&1; then
-    FAIL=$((FAIL+1)); row "$name" FAIL "prepare failed, see $log"; tail -20 "$log"; continue
-  fi
+  # App gems are installed by build/install-gems.sh; koh.install is Linux-oriented and not reproducible here.
   if ! APPS="$name" bash "$K/platform/windows/build.sh" >>"$log" 2>&1; then
     FAIL=$((FAIL+1)); row "$name" FAIL "not built, see $log"; tail -20 "$log"; continue
   fi

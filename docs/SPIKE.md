@@ -498,11 +498,11 @@ the round trips and the tests, plus about 2 minutes of MSYS2 setup on Windows.
       permanent, and it needs `PACKAGES_TOKEN` to list packages. Gitea's age-based cleanup rules don't fit, as
       a layer that hasn't changed in a while is old but still current.
 - [x] Release the runtime layer as the prebuilt runtime, as it's the same artifact (stage 4 below). A `rel-*`
-      tag runs `.github/workflows/release-runtime.yml`, which attaches each Linux runtime with `manifest.json`
-      and `SHA256SUMS`, and fails unless `main` has published that runtime. The tag can be pushed or come from
-      making the release in Gitea's UI, in which case the files join that release. `rel-0.0.2` was the first,
-      from a pushed tag in 20 s (run 171), so the UI path has only run against a mock. The `koh` binary is
-      released with them from the next tag, and carries its runtime, so nothing downloads a runtime yet.
+      tag runs `.github/workflows/release-runtime.yml`, which attaches each Linux and macOS runtime with
+      `manifest.json` and `SHA256SUMS`, and fails unless `main` has published that runtime. The tag can be pushed
+      or come from making the release in Gitea's UI, in which case the files join that release. `rel-0.0.2` was
+      the first, from a pushed tag in 20 s (run 171), so the UI path has only run against a mock. The `koh` binary
+      is released with them, and carries its runtime, so nothing downloads a runtime yet.
 
 **3. Alternatives to try**
 
@@ -515,8 +515,9 @@ the round trips and the tests, plus about 2 minutes of MSYS2 setup on Windows.
 - [x] Build it for macOS. `lib/kohakutou/macho.rb` does the rewrite, `platform/macos/build-runtime.sh` links the
       runtime with a 16 KiB placeholder database and makes `koh`, and `runtime/stub.c` gives Ruby the path of the
       running binary in `KOH_EXE`, as macOS has no `/proc/self/exe`. `test/native.sh` covers it on arm64, and a
-      `rel-*` tag releases the files. Publishing and releasing them has only run against a local stand-in for
-      Gitea, not on the real runners.
+      `rel-*` tag releases the files. `rel-0.0.4` was the first to include them, on the real runners (run 178).
+      Gatekeeper kills a copy downloaded with a browser (exit 137), as it's quarantined and only ad-hoc signed.
+      `xattr -d com.apple.quarantine` is the way round that until the binary is notarized.
 - [ ] Run the macOS runtime and `koh` on the oldest macOS we claim, using the homelab runners once they're added.
       Everything so far ran on one arm64 Mac, so native x86-64 hasn't run either.
 - [ ] A prebuilt runtime for Windows.
@@ -635,7 +636,8 @@ effort, not an estimate.
 
 **5. Signing and trust** (medium, needs accounts)
 
-- [ ] macOS Developer ID signing and notarization.
+- [ ] macOS Developer ID signing and notarization. Without it, Gatekeeper refuses a released binary downloaded
+      with a browser.
 - [ ] Windows Authenticode, then test the PE section's survival and antivirus reactions.
 - [ ] Use the OS certificate store where available, and report the CA bundle's date.
 - [ ] A way to tell users which versions of OpenSSL, zlib and others a binary contains, and a plan

@@ -1,0 +1,52 @@
+# VFS promises
+
+What the read-only virtual filesystem that `runtime/vfs.c` and `platform/windows/vfs.c`
+put in front of a packed database guarantees. Gaps that remain, and where they are
+covered, are listed at the end.
+
+## What is wrapped
+
+| Layer | POSIX entry points (Linux and macOS) |
+|---|---|
+| Files | `open`, `openat`, `close`, `stat`, `statx`, `lstat`, `fstatat`, `access`, `faccessat`, `eaccess`, `fopen`, `realpath`, `readlink`, `chdir`, `fchdir`, `getcwd`, `truncate`, `utimensat`, `fchmod`, `fchown`, `futimens` |
+| Directories | `opendir`, `fdopendir`, `readdir`, `readdir_r`, `telldir`, `seekdir`, `rewinddir`, `closedir`, `dirfd` |
+| Metadata bits | `getattrlist`, `fgetattrlist` (macOS) |
+| Modification | `mkdir`, `mkdirat`, `mkfifo`, `rmdir`, `unlink`, `unlinkat`, `rename`, `renameat`, `link`, `linkat`, `symlink`, `symlinkat`, `chmod`, `fchmodat`, `chown`, `lchown`, `fchownat` |
+
+On Windows the same surface is covered through kernel32 imports (`CreateFileW`, `CloseHandle`, `GetFileAttributesExW`, `FindFirstFileW`, …) instead of through POSIX; the CRT on top of those imports is where `telldir`, `seekdir` and `readdir_r` live, and the virtual directory they drive is a `FindFirstFileW` handle, so they keep working.
+
+## Promises
+
+- Every packed path appears under `/__koh__/` (`C:\__koh__\` on Windows), read-only.
+- An opened packed file differs from a real file only where the operating system cannot tell:
+  - no `mmap` past the database's own pages (use a temp file, already cached),
+  - device and inode come from the backing temp file, not the original,
+  - modification times come from the binary, for every virtual entry.
+- Directories behave as a normal read-only directory: `telldir`, `seekdir`, `rewinddir`,
+  `readdir_r` report positions over the name list exactly as `readdir` does, and seeking
+  past the end is ignored rather than erroring.
+- A read attempt on a directory, or any write attempt, returns `EROFS` (`EACCES` on
+  Windows) rather than corrupting anything.
+- Packaged paths never collide with real ones: something already existing at `/__koh__`
+  in the real filesystem gives way to the packed one, because lookups check the pack first.
+  The surrounding, packed or not, resolves normally.
+
+## Intentionally not covered
+
+- `mmap` on virtual files is not intercepted separately. Ruby reaches a packed file as a
+  temp file obtained through `open`, which is.
+- `getdents`/`getdents64` are not wrapped directly; glibc (musl, the MSYS CRT) reaches a
+  virtual directory through the wrapped `opendir`/`readdir` pair.
+- `scandir`, `alphasort` and `glob` are library helpers that call the same wrapped
+  functions above.
+- `inotify`, `fanotify` and `kqueue` never fire for virtual files.
+- Memory of the wrapped directory list is freed on `closedir`; a retained `struct dirent`
+  past that point becomes a dangling pointer, as it would for a real directory.
+- On Windows, no `telldir`/`seekdir`/`readdir_r` wrapper exists at the kernel32 level
+  because the CRT provides them.
+
+## What is still missing
+
+- Fuzzing the VFS against real file behaviour on each platform (listed under the todo in
+  `docs/SPIKE.md`).
+- macOS x86-64 has never been exercised on a native build.

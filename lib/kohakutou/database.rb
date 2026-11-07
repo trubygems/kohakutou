@@ -16,6 +16,7 @@ module Kohakutou
     # rows:: [path, size, contents] in any order, with unique paths. contents is a proc, called once, so that
     #        only one file is in memory at a time.
     def self.write(out, rows, user_version:)
+      require 'zlib'
       File.open(out, 'wb') { |io| new(io, user_version).write(rows) }
     end
 
@@ -27,6 +28,13 @@ module Kohakutou
     def write(rows)
       root = tree(rows.sort_by { |path, _, _| path.b }.map { |path, size, contents| cell(path.b, size, contents.call) })
       @io.pwrite(first_page(root), 0)
+      @io.truncate(@pages * PAGE)
+      @io.flush
+      body = File.binread(@io.path)
+      checksum = Zlib.crc32(body.byteslice(0, 68))
+      checksum = Zlib.crc32(body.byteslice(72), checksum)
+      @io.pwrite([checksum].pack('N'), 68)
+      @io.flush
     end
 
     private

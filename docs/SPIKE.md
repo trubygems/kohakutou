@@ -420,7 +420,7 @@ same code.
 
 - [ ] Add a checksum of the contents to the db. The format version is already checked at startup, and
       `test/apps/corrupt` covers a file cut short, but nothing detects bytes changed in place.
-- [ ] Close the VFS gaps (`seekdir`, `telldir`, `readdir_r`) and write down what the VFS promises.
+- [x] Close the VFS gaps (`seekdir`, `telldir`, `readdir_r`) on Linux and macOS, and write down what the VFS promises.
 - [ ] Run `test/` on Windows and `experiments/unseen.sh` in CI, both listed below.
 
 **2. Layered build images and caches**

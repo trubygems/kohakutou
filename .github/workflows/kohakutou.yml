@@ -78,6 +78,9 @@ jobs:
           printf "FROM scratch\nCOPY pactffi broker client /bin/\nENTRYPOINT [\"/bin/pactffi\"]\n" | docker build --platform "$PLATFORM" -f - -t "koh-pactffi$SUFFIX" out
           docker run --rm --platform "$PLATFORM" --tmpfs /tmp "koh-pactffi$SUFFIX" roundtrip /bin
 
+      - name: Unseen features
+        run: bash experiments/unseen.sh out
+
       - name: Examples and tests
         run: |
           SUFFIX="$SUFFIX" test/build.sh test-out
@@ -208,6 +211,14 @@ jobs:
           name: kohakutou-windows-arm64-ruby-${{ matrix.ruby }}-logs
           path: ${{ env.KOH_WORK }}/*.log
           if-no-files-found: ignore
+
+      - name: Unit tests
+        run: |
+          RUBY="$(cygpath -u "$KOH_WORK")/ruby/bin/ruby"
+          "$RUBY" test/database_test.rb
+          "$RUBY" test/pe_test.rb
+          "$RUBY" test/app_test.rb
+          "$RUBY" test/prune_test.rb
 
       - name: Build the binaries
         run: bash platform/windows/build.sh

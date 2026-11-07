@@ -376,6 +376,16 @@ WRAP(int, closedir, (DIR *d)) {
   free(v->names); free(v); return 0;
 }
 WRAP_I(void, rewinddir, (DIR *d)) { if (isvd(d)) ((VD *)d)->i = 0; else __real_rewinddir(d); }
+WRAP_I(long, telldir, (DIR *d)) { if (isvd(d)) return (long)((VD *)d)->i; return __real_telldir(d); }
+WRAP_I(void, seekdir, (DIR *d, long loc)) { if (isvd(d)) { VD *v = (VD *)d; if (loc >= 0 && (size_t)loc <= v->n) v->i = (size_t)loc; } else __real_seekdir(d, loc); }
+WRAP_I(int, readdir_r, (DIR *d, struct dirent *entry, struct dirent **result)) {
+  if (!isvd(d)) return __real_readdir_r(d, entry, result);
+  struct dirent *r = SELF(readdir)(d);
+  if (!r) { if (result) *result = 0; return 0; }
+  if (entry) *entry = *r;
+  if (result) *result = entry;
+  return 0;
+}
 WRAP(int, dirfd, (DIR *d)) { return isvd(d) ? ((VD *)d)->fd : __real_dirfd(d); }
 
 #ifndef __APPLE__
@@ -490,7 +500,7 @@ WRAP(int, fgetattrlist, (int fd, void *al, void *b, size_t n, unsigned int o)) {
 __attribute__((constructor(101))) static void vfs_resolve(void) {
 #define X(n) *(void **)&__real_##n = dlsym(RTLD_NEXT, #n);
 #define XI(n) *(void **)&__real_##n = dlsym(RTLD_NEXT, #n __DARWIN_SUF_64_BIT_INO_T);
-  XI(stat) XI(lstat) XI(fstatat) XI(opendir) XI(fdopendir) XI(readdir) XI(rewinddir)
+  XI(stat) XI(lstat) XI(fstatat) XI(opendir) XI(fdopendir) XI(readdir) XI(rewinddir) XI(telldir) XI(seekdir) XI(readdir_r)
 #undef XI
   X(open) X(openat) X(close) X(access) X(faccessat) X(fopen) X(readlink) X(chdir) X(getcwd)
   X(closedir) X(dirfd) X(getattrlist) X(fgetattrlist)

@@ -4,6 +4,7 @@ ROOT = File.expand_path('/__koh__/app')
 MAIN = "#{ROOT}/main.rb"
 DATA_TXT = "#{ROOT}/data/hello.txt"
 WINDOWS = RUBY_PLATFORM.match?(/mingw|mswin/)
+require 'tmpdir'
 REAL_TMP = Dir.tmpdir
 $checks = 0; $failed = false
 

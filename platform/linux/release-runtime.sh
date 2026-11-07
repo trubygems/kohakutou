@@ -2,7 +2,7 @@
 # Releases the prebuilt runtimes: the runtime layer's one file, for each Ruby series and arch.
 #
 # usage: release-runtime.sh collect <dir>             puts the runtimes, manifest.json and SHA256SUMS in <dir>
-#        release-runtime.sh publish <dir> <tag>       attaches what's in <dir> to a new release on <tag>
+#        release-runtime.sh publish <dir> <tag>       attaches what's in <dir> to the release on <tag>, made if need be
 #
 # Only a runtime published from main can be released, so collect fails rather than building one. Nothing here runs
 # what it pulls, so one job on either arch can do all of them. Linux only for now, as macOS and Windows links put the
@@ -45,17 +45,29 @@ api() {  # method path [curl args], prints the response. The token goes on stdin
 }
 
 publish() {
-  local dir=$1 tag=$2 file
-  # A draft until every file is there, so nobody finds half a release. The release's id comes first in the response.
-  RELEASE_ID=$(api POST releases -H 'Content-Type: application/json' \
-         -d "{\"tag_name\": \"$tag\", \"name\": \"$tag\", \"draft\": true, \"body\": \"Prebuilt runtimes for Linux. See manifest.json for what each one is.\"}" |
-       grep -o '"id":[0-9]*' | head -1 | cut -d: -f2)
+  local dir=$1 tag=$2 release created="" file name
+  # A release made in Gitea's web UI makes the tag too, so it's already there when this runs. Keep it, and its text.
+  if release=$(api GET "releases/tags/$tag" 2>/dev/null); then
+    echo "adding to the existing release for $tag"
+  else
+    # A draft until every file is there, so nobody finds half a release.
+    release=$(api POST releases -H 'Content-Type: application/json' \
+           -d "{\"tag_name\": \"$tag\", \"name\": \"$tag\", \"draft\": true, \"body\": \"Prebuilt runtimes for Linux. See manifest.json for what each one is.\"}")
+    created=1
+  fi
+  # The release's own id comes first in the response.
+  RELEASE_ID=$(printf '%s' "$release" | sed -n 's/^{"id":\([0-9]*\).*/\1/p')
   [ -n "$RELEASE_ID" ] || die "no release id in the response"
-  # A draft left behind would stop a rerun creating the release for this tag.
-  trap 'api DELETE "releases/$RELEASE_ID" >/dev/null || true' EXIT
+  # A draft left behind would be picked up by a rerun. A release this didn't make isn't its to delete.
+  [ -z "$created" ] || trap 'api DELETE "releases/$RELEASE_ID" >/dev/null || true' EXIT
   for file in "$dir"/*; do
-    echo "uploading $(basename "$file")"
-    api POST "releases/$RELEASE_ID/assets?name=$(basename "$file")" -F "attachment=@$file" >/dev/null
+    name=$(basename "$file")
+    if printf '%s' "$release" | grep -q "\"name\":\"$name\""; then
+      echo "already has $name"
+      continue
+    fi
+    echo "uploading $name"
+    api POST "releases/$RELEASE_ID/assets?name=$name" -F "attachment=@$file" >/dev/null
   done
   api PATCH "releases/$RELEASE_ID" -H 'Content-Type: application/json' -d '{"draft": false}' >/dev/null
   trap - EXIT

@@ -461,8 +461,9 @@ the round trips and the tests, plus about 2 minutes of MSYS2 setup on Windows.
       a layer that hasn't changed in a while is old but still current.
 - [ ] Release the runtime layer as the prebuilt runtime, as it's the same artifact (stage 4 below). A `rel-*`
       tag now runs `.github/workflows/release-runtime.yml`, which attaches each Linux runtime with
-      `manifest.json` and `SHA256SUMS`, and fails unless `main` has published that runtime. No release has been
-      made yet. Nothing downloads these yet either, as packaging still expects the image.
+      `manifest.json` and `SHA256SUMS`, and fails unless `main` has published that runtime. The tag can be pushed
+      or come from making the release in Gitea's UI, in which case the files join that release. No release has
+      been made yet. Nothing downloads these yet either, as packaging still expects the image.
 
 **3. Alternatives to try**
 

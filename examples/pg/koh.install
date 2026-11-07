@@ -1,1 +1,1 @@
-pg -v 1.7.0
+# Installed by koh.setup so the libpq installation is visible to the pg gem's extconf.

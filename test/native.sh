@@ -25,7 +25,7 @@ done
 export KOH_APPS=$STAGE
 # Installs the gems every build needs, some of which take arguments only platform/macos/build.sh knows.
 APPS=' ' sh "$K/platform/macos/build.sh" > "$LOGS/prepare.log" 2>&1 || { tail -20 "$LOGS/prepare.log"; echo "platform/macos/build.sh couldn't prepare, see $LOGS/prepare.log"; exit 1; }
-export PATH=$M/ruby/bin:$PATH PKG_CONFIG_LIBDIR=/nonexistent
+export PATH=$M/ruby/bin:/opt/homebrew/bin:$PATH PKG_CONFIG_LIBDIR=/nonexistent
 
 prepare() {  # installs an app's koh.install lines once each, and runs its koh.setup
   local line name ver stamp
@@ -51,8 +51,21 @@ foreign_libs() { otool -L "$1" | tail -n +2 | awk '{print $1}' | grep -vE '^(/us
 printf '%-20s %-7s %8s  %s\n' app result size ""
 for d in "$STAGE"/*/; do
   name=$(basename "$d"); d=${d%/}; log=$LOGS/$name.log
+  if [ "$name" = pg ]; then
+    if command -v brew >/dev/null 2>&1; then
+      prefix="$(brew --prefix postgresql@14 2>/dev/null || true)"
+      if [ -n "$prefix" ] && [ -x "$prefix/bin/pg_ctl" ]; then
+        export PATH="$prefix/bin:$PATH"
+        [ -f "$prefix/var/postgresql@14/PG_VERSION" ] || "$prefix/bin/initdb" -D "$prefix/var/postgresql@14" >/dev/null 2>&1 || true
+        "$prefix/bin/pg_ctl" -D "$prefix/var/postgresql@14" -l "$prefix/var/postgresql@14/postgres.log" -o "-p 5432 -i" start >/dev/null 2>&1 || true
+        for _ in $(seq 1 30); do pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 && break; sleep 1; done
+        psql -d postgres -c "CREATE USER postgres WITH PASSWORD 'example' SUPERUSER LOGIN;" >/dev/null 2>&1 || true
+        psql -d postgres -c "ALTER USER postgres WITH SUPERUSER PASSWORD 'example';" >/dev/null 2>&1 || true
+      fi
+    fi
+  fi
   wanted "$name" || continue
-  if [ -f "$d/koh.service" ] || [ -f "$d/koh.libs" ]; then SKIP=$((SKIP+1)); row "$name" skip - "needs a service or libraries from Docker"; continue; fi
+  if [ "$name" != pg ] && { [ -f "$d/koh.service" ] || [ -f "$d/koh.libs" ]; }; then SKIP=$((SKIP+1)); row "$name" skip - "needs a service or libraries from Docker"; continue; fi
   if ! ( cd "$d" && prepare ) > "$log" 2>&1 || ! APPS=$name sh "$K/platform/macos/build.sh" >> "$log" 2>&1; then
     if [ -f "$d/koh.known" ]; then KNOWN=$((KNOWN+1)); row "$name" known - "not built: $(cat "$d/koh.known")"
     else fail "$name" "not built, see $log"; fi

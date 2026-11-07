@@ -51,11 +51,11 @@ for d in "$STAGE"/*/; do
     out="$OUT/$name.run.log"; "$bin" "${args[@]}" >"$out" 2>&1; rc=$?
     expect=$(cat "$d/koh.expect" 2>/dev/null || true)
     if [ -n "$expect" ]; then
-      if [ "$rc" = 0 ] && diff -q "$d/koh.expect" "$out" >/dev/null; then
+      if [ "$rc" = 0 ] && diff -q --strip-trailing-cr "$d/koh.expect" "$out" >/dev/null; then
         PASS=$((PASS+1)); row "$name" ok
       else
         FAIL=$((FAIL+1)); row "$name" FAIL "exit $rc"
-        diff "$d/koh.expect" "$out" | head -8
+        diff --strip-trailing-cr "$d/koh.expect" "$out" | head -8
       fi
     else
       if [ "$rc" = 0 ] && tail -1 "$out" | grep -q ' passed$'; then

@@ -312,8 +312,37 @@ runner and the `tr-test` VM (attempts 259 and 263–267), and never on `win11` c
 **In the VFS**
 
 - On Windows there are still fixed limits, of 4096 on paths and on fake handles.
-- A file is copied whole into memory or a temp file on open, which is why a virtual open costs ten
-  times a real one on macOS.
+- A file is copied whole into a real descriptor on open, which is why a virtual open costs ten times a real one on
+  macOS. It's staying that way, see "Why opens still copy".
+
+**Why opens still copy**
+
+Every virtual open returns a real descriptor, so whatever isn't wrapped (`read`, `fstat`, `dup`, a `FILE*`, a child
+process) just works. A mapping isn't a descriptor, so mapping a file would mean fake descriptors and wrapping
+everything that can touch one, where anything missed silently reads the wrong bytes. Measured on an arm64 Mac with
+Ruby 4.0 and the Rails example, 3774 files in a 19 MB database:
+
+| | |
+|---|---|
+| Open, read and close a real file | 10 µs |
+| The same for a virtual file on macOS | 188 µs |
+| Of which `mkstemp`, `unlink` and `close` | 133 µs |
+| Of which `futimens` and `fchmod` | 27 µs |
+| Of which writing 8 KB | 20 µs |
+| SQLite select, once warm, with and without `mmap_size` | 1.4 µs |
+| Decompressing | 15 µs |
+| The same open on Linux, with `memfd_create`, under emulation | 12 µs |
+| SQLite's heap with and without `mmap_size` | 5 MB |
+
+So the cost is macOS's temp files rather than the copy, and Linux doesn't have it. SQLite already reads a database
+in the executable's mapping, and the copy is gone at `close`, so there's no lasting memory to get back from 82 MB. At
+most 1342 opens would cost 0.24 s of a Rails start of 0.97 s, and that counts paths that were only stated. Reusing
+temp files is out, as a `dup`ed or inherited descriptor shares its contents, and `shm_open` on macOS can't be read
+with `read`. Skipping `futimens` and `fchmod` would mean wrapping `fstat`, for under 4%. None of it is worth the risk.
+
+What takes longer is Ruby compiling: 140 ms for the 1161 files Rails loads, against 63 ms to load the same code
+from `RubyVM::InstructionSequence` binaries, which come to 7.3 MB, or 3.7 MB deflated, for 7 MB of source. That's
+8% of a start on every platform, if it's ever wanted, for a database tied to one exact Ruby build.
 
 **On macOS**
 
@@ -386,7 +415,7 @@ In this order. The ideas under 3 and 4 haven't been measured, so each one needs 
 
 **1. Correctness first**
 
-The db format is cheapest to change before anyone has binaries, and the `mmap` work below touches the
+The db format is cheapest to change before anyone has binaries, and the VFS work below touches the
 same code.
 
 - [ ] Add a checksum of the contents to the db. The format version is already checked at startup, and
@@ -522,7 +551,7 @@ the round trips and the tests, plus about 2 minutes of MSYS2 setup on Windows.
       Everything so far ran on one arm64 Mac, so native x86-64 hasn't run either.
 - [x] A prebuilt runtime for Windows. `lib/kohakutou/pe.rb` adds the database as the last PE section with no linker,
       the stub finds it from its own headers, and every Windows binary is now made this way. Only arm64 so far.
-- [ ] Use `mmap` instead of copying each file on open, then measure memory and startup.
+- [x] Measure `mmap` instead of copying each file on open. It wouldn't help, so it isn't done, see "Why opens still copy".
 - [ ] Pin the Windows toolchain as macOS is pinned: a checksummed `llvm-mingw` release, with dependencies
       built from source instead of MSYS2's unpinned packages.
 - [ ] Generate the VFS wrappers for each platform from one table of functions, so that one can't be
@@ -651,7 +680,7 @@ effort, not an estimate.
 **6. Hardening** (medium)
 
 - [ ] YJIT, with `rustc` in the Ruby image.
-- [ ] Streaming or `mmap` instead of copying each file on open, and removing the fixed limits on Windows.
+- [ ] Removing the fixed limits on Windows.
 - [ ] Fuzz the VFS against real file behaviour on each platform.
 - [x] Have the macOS build own its OpenSSL.
 - [ ] Strip build paths from the macOS binaries.

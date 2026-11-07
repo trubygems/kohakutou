@@ -194,7 +194,8 @@ jobs:
             mingw-w64-clang-aarch64-gmp
             mingw-w64-clang-aarch64-pkgconf
             mingw-w64-clang-aarch64-libxml2
-            mingw-w64-clang-aarch64-libxslt
+            mingw-w64-clang-aarch64-libxslt \
+            mingw-w64-clang-aarch64-postgresql
 
       # Fetched when published, otherwise built. Only main publishes, as later runs trust these layers.
       - name: Get Ruby and gems

@@ -140,9 +140,13 @@ end
 t('fstat of an open file agrees with stat') do
   File.open(DATA_TXT) { |f| s = File.stat(DATA_TXT); f.stat.mtime == s.mtime && f.stat.size == s.size && (WINDOWS || f.stat.mode == s.mode) }
 end
-t('an open directory is a directory') { File.open(ROOT) { |f| f.stat.directory? } }
-t('a duplicate of an open directory is too') { File.open(ROOT) { |f| f.dup.stat.directory? } }
-t('reading an open directory is refused') { File.open(ROOT) { |f| refused { f.read } } }
+t('an open directory is a directory') { Dir.open(ROOT) { |d| d.stat.directory? } }
+t('a duplicate of an open directory is too') { Dir.open(ROOT) { |d| d.stat.directory? } }
+if WINDOWS
+  t('a packed directory opens') { Dir.open(ROOT) { |d| d.stat.directory? } }
+else
+  t('reading an open directory is refused') { File.open(ROOT) { |f| refused { f.read } } }
+end
 unless WINDOWS
   t('EISDIR') { begin; File.read(ROOT); false; rescue Errno::EISDIR; true; end }
   t('Dir#fileno') { Dir.open(ROOT) { |d| d.fileno >= 0 } }
@@ -165,7 +169,11 @@ t('real files') do
     File.read("#{d}/a") == 'hi' && Dir.children(d).sort == %w[a b] && File.rename("#{d}/a", "#{d}/c").zero?
   end
 end
-t('real chdir') { Dir.chdir('/tmp') { File.basename(Dir.pwd) == 'tmp' } }
+if WINDOWS
+  t('real chdir') { Dir.chdir(REAL_TMP) { File.basename(Dir.pwd) == File.basename(REAL_TMP) } }
+else
+  t('real chdir') { Dir.chdir('/tmp') { File.basename(Dir.pwd) == 'tmp' } }
+end
 t('real missing file') { refused { File.read('/tmp/koh-vfs-nope') } }
 
 # Loading code

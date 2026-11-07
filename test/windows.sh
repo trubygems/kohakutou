@@ -2,7 +2,7 @@
 # Runs test apps natively on Windows, through platform/windows/build.sh.
 # Usage: bash test/windows.sh [app...]
 set -u
-K=$(cd "$(dirname "$0")/.." && pwd -W)
+K=$(cd "$(dirname "$0")/.." && pwd)
 . "$K/platform/macos/env.sh" 2>/dev/null || true
 : "${KOH_WORK:=$HOME/koh}"
 M=$(cygpath -u "$KOH_WORK")

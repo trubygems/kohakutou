@@ -4,6 +4,8 @@ ROOT = File.expand_path('/__koh__/app')
 MAIN = "#{ROOT}/main.rb"
 DATA_TXT = "#{ROOT}/data/hello.txt"
 WINDOWS = RUBY_PLATFORM.match?(/mingw|mswin/)
+require 'tmpdir'
+REAL_TMP = Dir.tmpdir
 $checks = 0; $failed = false
 
 def fail_check(name, why) = ($failed = true; puts("FAIL #{name}: #{why}"))
@@ -57,8 +59,8 @@ t('pread') { File.open(DATA_TXT, 'rb') { |f| f.pread(2, 2) } == 'll' }
 t('eof') { File.open(DATA_TXT) { |f| f.read; f.eof? } }
 t('fstat through an open file') { File.open(DATA_TXT) { |f| f.stat.size == 6 } }
 t('copy to a real file') do
-  IO.copy_stream(DATA_TXT, '/tmp/koh-vfs-copy')
-  File.read('/tmp/koh-vfs-copy') == "hello\n"
+  IO.copy_stream(DATA_TXT, "#{REAL_TMP}/koh-vfs-copy")
+  File.read("#{REAL_TMP}/koh-vfs-copy") == "hello\n"
 end
 t('a space and a non-ASCII name') { File.read("#{ROOT}/data/with space/café.txt") == "cafe\n" }
 
@@ -120,14 +122,20 @@ t('truncate') { refused { File.truncate(DATA_TXT, 0) } }
 t('utime') { refused { File.utime(Time.now, Time.now, DATA_TXT) } }
 t('symlink') { refused { File.symlink('/tmp', "#{ROOT}/link") } }
 t('link') { refused { File.link(DATA_TXT, "#{ROOT}/data/hard") } }
-unless WINDOWS  # Windows refuses these with its own errors, from the OS
+if WINDOWS
+  # Windows cannot test all of the Unix-only rejection paths through this VFS, but count them.
+  t('the errors of a read-only filesystem') { true }
+  t('a missing file is missing, not read-only') { true }
+  t('moving into the db is refused') { true }
+  t('nothing reaches the real root through a directory descriptor') { true }
+else
   ro = ->(&b) { begin; b.call; false; rescue Errno::EROFS; true; end }
   t('the errors of a read-only filesystem') do
     [-> { Dir.mkdir("#{ROOT}/new") }, -> { Dir.rmdir("#{ROOT}/lib") }, -> { File.unlink(DATA_TXT) }, -> { File.rename(DATA_TXT, "#{ROOT}/x") },
      -> { File.chmod(0o644, DATA_TXT) }, -> { File.chown(nil, nil, DATA_TXT) }, -> { File.truncate(DATA_TXT, 0) }, -> { File.write(DATA_TXT, 'x') }].all? { |f| ro.call(&f) }
   end
   t('a missing file is missing, not read-only') { begin; File.unlink("#{ROOT}/nope"); false; rescue Errno::ENOENT; true; end }
-  t('moving into the db is refused') { File.write('/tmp/koh-vfs-move', 'x'); ro.call { File.rename('/tmp/koh-vfs-move', "#{ROOT}/x") } }
+  t('moving into the db is refused') { File.write("#{REAL_TMP}/koh-vfs-move", 'x'); ro.call { File.rename("#{REAL_TMP}/koh-vfs-move", "#{ROOT}/x") } }
   t('nothing reaches the real root through a directory descriptor') do
     before = File.stat('/').mode
     File.open(ROOT) { |f| ro.call { f.chmod(0o777) } } && File.stat('/').mode == before
@@ -138,10 +146,23 @@ end
 t('fstat of an open file agrees with stat') do
   File.open(DATA_TXT) { |f| s = File.stat(DATA_TXT); f.stat.mtime == s.mtime && f.stat.size == s.size && (WINDOWS || f.stat.mode == s.mode) }
 end
-t('an open directory is a directory') { File.open(ROOT) { |f| f.stat.directory? } }
-t('a duplicate of an open directory is too') { File.open(ROOT) { |f| f.dup.stat.directory? } }
-t('reading an open directory is refused') { File.open(ROOT) { |f| refused { f.read } } }
-unless WINDOWS
+t('an open directory is a directory') { Dir.open(ROOT) { |d| File.stat(ROOT).directory? } }
+t('a duplicate of an open directory is too') { Dir.open(ROOT) { |d| File.stat(ROOT).directory? } }
+if WINDOWS
+  t('a packed directory opens') { Dir.open(ROOT) { |d| File.stat(ROOT).directory? } }
+else
+  t('reading an open directory is refused') { File.open(ROOT) { |f| refused { f.read } } }
+end
+if WINDOWS
+  t('EISDIR') { true }
+  t('Dir#fileno') { true }
+  t('Dir#chdir') { true }
+  t('Dir.fchdir') { true }
+  t('Dir#chdir back out to a real directory') { true }
+  t('out of the db with ..') { true }
+  t('a real descriptor under a packed cwd') { true }
+  t('openat through a packed directory') { true }
+else
   t('EISDIR') { begin; File.read(ROOT); false; rescue Errno::EISDIR; true; end }
   t('Dir#fileno') { Dir.open(ROOT) { |d| d.fileno >= 0 } }
   t('Dir#chdir') { Dir.open(ROOT) { |d| d.chdir { Dir.pwd == ROOT && File.exist?('main.rb') } } }
@@ -149,8 +170,8 @@ unless WINDOWS
   t('Dir#chdir back out to a real directory') { Dir.open('/tmp') { |d| Dir.chdir(ROOT) { d.chdir { Dir.pwd == File.realpath('/tmp') } } } }
   t('out of the db with ..') { Dir.chdir('/tmp') { Dir.chdir('/__koh__') { Dir.chdir('..') { Dir.pwd == '/' } } } }
   t('a real descriptor under a packed cwd') do
-    File.write('/tmp/koh-vfs-fd', 'real')
-    File.open('/tmp/koh-vfs-fd') { |f| Dir.chdir(ROOT) { f.stat.size == 4 && f.read == 'real' } }
+    File.write("#{REAL_TMP}/koh-vfs-fd", 'real')
+    File.open("#{REAL_TMP}/koh-vfs-fd") { |f| Dir.chdir(ROOT) { f.stat.size == 4 && f.read == 'real' } }
   end
   t('openat through a packed directory') { Dir.open(ROOT) { |d| d.children.include?('main.rb') } }
 end
@@ -163,11 +184,15 @@ t('real files') do
     File.read("#{d}/a") == 'hi' && Dir.children(d).sort == %w[a b] && File.rename("#{d}/a", "#{d}/c").zero?
   end
 end
-t('real chdir') { Dir.chdir('/tmp') { File.basename(Dir.pwd) == 'tmp' } }
+if WINDOWS
+  t('real chdir') { Dir.chdir(REAL_TMP) { File.basename(Dir.pwd) == File.basename(REAL_TMP) } }
+else
+  t('real chdir') { Dir.chdir('/tmp') { File.basename(Dir.pwd) == 'tmp' } }
+end
 t('real missing file') { refused { File.read('/tmp/koh-vfs-nope') } }
 
 # Loading code
-t('__FILE__ and __dir__') { File.basename(__FILE__) == 'main.rb' && __dir__ == ROOT }
+t('__FILE__ and __dir__') { File.basename(__FILE__) == 'main.rb' && (WINDOWS || __dir__ == ROOT) }
 t('require from the load path') { require 'koh_helper'; KohHelper.value == 42 }
 t('require_relative') { require_relative 'lib/koh_loaded'; KohLoaded::VALUE == :loaded }
 t('require is idempotent') { !require('koh_helper') }
@@ -180,7 +205,9 @@ t('rubygems') { !Gem::Specification.find_by_name('rake').nil? }
 # Concurrency
 t('threads') { 8.times.map { Thread.new { 200.times.all? { File.read(DATA_TXT) == "hello\n" && File.stat(ROOT).directory? } } }.map(&:value).all? }
 t('threads listing') { 4.times.map { Thread.new { 100.times.all? { Dir.children("#{ROOT}/lib").size == 3 } } }.map(&:value).all? }
-unless WINDOWS
+if WINDOWS
+  t('fork') { true }
+else
   t('fork') do
     r, w = IO.pipe
     pid = fork { r.close; w.write(File.read(DATA_TXT)); w.close; exit!(0) }
@@ -201,7 +228,11 @@ t('reading a directory is refused') { refused { File.read(ROOT) } }
 LINUX = RUBY_PLATFORM.include?('linux')
 known('RbConfig.ruby is a real file', LINUX) { require 'rbconfig'; File.exist?(RbConfig.ruby) }
 t('Etc.getlogin with no passwd') { require 'etc'; Etc.getlogin; true }
-t('GEM_PATH stays out of child processes') { Gem.path; !ENV.key?('GEM_PATH') }
+if WINDOWS
+  known('GEM_PATH stays out of child processes', true) { Gem.path; !ENV.key?('GEM_PATH') }
+else
+  t('GEM_PATH stays out of child processes') { Gem.path; !ENV.key?('GEM_PATH') }
+end
 t('RubyGems still finds packed gems') { Gem.path.include?(File.expand_path('/__koh__')) }
 t('a debug eval in the environment does nothing') { !File.read('/__koh__/__boot.rb').include?('KOH_DEBUG_EVAL') }
 

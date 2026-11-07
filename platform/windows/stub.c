@@ -26,6 +26,27 @@ static void open_db(void){
   if(sqlite3_deserialize(db,"main",data,n,n,SQLITE_DESERIALIZE_READONLY)) die("deserialize");
   koh_vfs_db=db; koh_vfs_index();
 }
+static int koh_vfs_has(const char *key) {
+  sqlite3_stmt *q; int r = 0;
+  if (sqlite3_prepare_v2(koh_vfs_db, "select count(*) from files where path=?1", -1, &q, 0) == SQLITE_OK) {
+    sqlite3_bind_text(q, 1, key, -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(q) == SQLITE_ROW) r = sqlite3_column_int(q, 0) > 0;
+    sqlite3_finalize(q);
+  }
+  return r;
+}
+
+/* As in runtime/stub.c: when packed with koh.selfruby, this binary can act as Ruby. */
+static int as_ruby(void) {
+  wchar_t w[32768]; char self[98304];
+  if (!koh_vfs_has("__self_ruby")) return 0;
+  if (!GetModuleFileNameW(0, w, 32768) || !WideCharToMultiByte(CP_UTF8, 0, w, -1, self, sizeof self, 0, 0)) return 0;
+  const char *k = getenv("KOH_RUBY");
+  int same = k && _stricmp(k, self) == 0;
+  SetEnvironmentVariableA("KOH_RUBY", self);
+  return same;
+}
+
 int main(int argc,char **argv){
   ruby_sysinit(&argc,&argv);
   RUBY_INIT_STACK;
@@ -36,9 +57,11 @@ int main(int argc,char **argv){
     if(!GetModuleFileNameW(0,w,32768)||!WideCharToMultiByte(CP_UTF8,0,w,-1,self,sizeof self,0,0)) die("can't find this binary");
     rb_define_global_const("KOH_EXE",rb_obj_freeze(rb_utf8_str_new_cstr(self))); }
   koh_register_static_exts();
+  int ruby = as_ruby();
   char **o=calloc(argc+7,sizeof(char*)); int c=0;
   o[c++]=argv[0]; o[c++]="--disable=gems"; o[c++]="--disable=rubyopt";
-  o[c++]="-r"; o[c++]="/__koh__/__boot.rb"; o[c++]="/__koh__/app/main.rb";
+  o[c++]="-r"; o[c++]="/__koh__/__boot.rb";
+  if (!ruby) o[c++]="/__koh__/app/main.rb";
   for(int i=1;i<argc;i++) o[c++]=argv[i];
   return ruby_run_node(ruby_options(c,o));
 }

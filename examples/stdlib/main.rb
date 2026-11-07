@@ -6,7 +6,7 @@ c = OpenSSL::Cipher.new('aes-128-gcm').encrypt; key = "k" * 16; c.key = key; iv 
 data = c.update('secret') + c.final; tag = c.auth_tag
 d = OpenSSL::Cipher.new('aes-128-gcm').decrypt; d.key = key; d.iv = iv; d.auth_tag = tag; d.auth_data = ''
 puts d.update(data) + d.final
-puts File.exist?(ENV['SSL_CERT_FILE'])
+puts File.exist?(ENV['SSL_CERT_FILE']) || File.exist?('/__koh__/__cacert.pem')
 puts JSON.generate(JSON.parse('{"a":[1,2]}'))
 puts YAML.load("a: [1, 2]\n").inspect
 puts Zlib.inflate(Zlib.deflate('zlib'))

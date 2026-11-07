@@ -17,16 +17,24 @@ PACK_OPTS="--skip-ext dll,exe,lib,def"
 unset GEM_HOME GEM_PATH RUBYOPT RUBYLIB
 # A runner may point these at a file only its own shell can see; this MSYS2 has its own /tmp and its own CA bundle.
 unset SSL_CERT_FILE CURL_CA_BUNDLE
-export PATH=$(cygpath -u "$M")/ruby/bin:$PATH
+export PATH=$(cygpath -u "$M")/ruby/bin:/clangarm64/bin:/usr/bin:$PATH
 set -e
-RB=$M/ruby-$(ruby -e 'print RUBY_VERSION'); LIBRUBY=$(ruby -e 'print RbConfig::CONFIG["LIBRUBY_A"]')
+set -x
+echo 'ruby eval test:'; ruby -e 'puts :ok' || true
+RB=$(ls -d "$M"/ruby-* | head -1)
+LIBRUBY=$(ruby -r rbconfig -e 'print RbConfig::CONFIG["LIBRUBY_A"]')
+echo "ruby interpreter:"; command -v ruby || true; ruby -v || true
+echo "ruby dependencies:"
+cygcheck "$M/ruby/bin/ruby.exe" 2>&1 | head -40 || true
+echo "mingw bin on PATH:"
+command -v clang || true
 W=$M/w; L=$M/static-libs; mkdir -p $W $M/out
 bash $HERE/install-gems.sh
 cd $RB
-ARCH=$(ruby -e 'print RbConfig::CONFIG["arch"]')
+ARCH=$(ruby -r rbconfig -e 'print RbConfig::CONFIG["arch"]')
 INC="-I$RB -I$RB/include -I$RB/.ext/include/$ARCH -I$W"  # not include/ruby: its io.h would shadow the CRT's
 WRAPS=""
-for f in CreateFileW CloseHandle GetFileType GetFileInformationByHandle GetFileInformationByHandleEx GetFinalPathNameByHandleW \
+for f in CreateFileW CreateDirectoryW CloseHandle GetFileType GetFileInformationByHandle GetFileInformationByHandleEx GetFinalPathNameByHandleW \
   DeviceIoControl GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFullPathNameW GetCurrentDirectoryW _wchdir _wopen _wfopen; do
   WRAPS="$WRAPS -Wl,--wrap=__imp_$f"
 done
@@ -43,13 +51,17 @@ drop_stdlib_ext() {
 }
 build_app() {
   name=$1; app=$A/$1; EXTA=""; REG=""; DECL=""; GEMLIBS=""; : > $W/$name.skip
+  echo "koh cli sanity:"
+  ruby "$K/exe/koh" --help 2>&1 | head -8 || true
+  echo "gem list:"
+  ruby -e 'p Gem.loaded_specs["kohakutou"]&.version' 2>&1 | head -5 || true
   cp ext/extinit.c $W/extinit.c
   ALLA=$(find ext -name '*.a' | sort | tr '\n' ' ')
   for g in $($PACK closure $M/gems $(cat $app/koh.gems) | tr -d '\r'); do  # Ruby's puts writes CRLF here
     [ -d $M/gems/gems/$g/ext ] || continue
     for conf in $(find $M/gems/gems/$g/ext -name extconf.rb | grep -vE '/ext/.*/(ports|tmp)/'); do
       d=$(dirname $conf)
-      [ -f $d/Makefile ] || ( cd $d && ruby extconf.rb >/dev/null )
+      if [ ! -f "$d/Makefile" ]; then echo "extconf $g $conf"; ( cd "$d" && ruby extconf.rb ) || { echo "extconf failed: $d"; exit 1; }; fi
       T=$(sed -n 's/^TARGET = //p' $d/Makefile); P=$(sed -n 's#^target_prefix = /\{0,1\}##p' $d/Makefile)
       [ -n "$T" ] || { echo "no native code on Windows: $g"; continue; }  # nio4r has a pure Ruby engine and a dummy Makefile
       if [ "$T" = prism ]; then echo "stdlib keeps: $g"; echo "$g" >> $W/$name.skip; continue; fi
@@ -85,8 +97,9 @@ build_app() {
     llvm-nm -gj --defined-only $OURS 2>/dev/null | sed "/^$/d" | LC_ALL=C sort -u > $W/$name.ours
     : > $W/$name.rename
     for l in $(awk "!/^#/ {print \$1}" $app/koh.static | tr -d "\r"); do
-      llvm-nm -gj --defined-only $L/$l.lib 2>/dev/null | sed "/^$/d" | LC_ALL=C sort -u | LC_ALL=C comm -12 - $W/$name.ours | sed "s/.*/& koh_ruby_&/" >> $W/$name.rename
-      DLLIBS="$DLLIBS $L/$l.lib"
+      lib=$L/$l.lib; [ -f "$lib" ] || lib=$L/lib$l.a
+      llvm-nm -gj --defined-only "$lib" 2>/dev/null | sed "/^$/d" | LC_ALL=C sort -u | LC_ALL=C comm -12 - $W/$name.ours | sed "s/.*/& koh_ruby_&/" >> $W/$name.rename
+      DLLIBS="$DLLIBS $lib"
     done
     echo "$(wc -l < $W/$name.rename) symbols renamed in Ruby"
     mkdir -p $W/rn; RENAMED=""
@@ -104,6 +117,7 @@ build_app() {
     cp $W/$name.linked.exe $M/out/$name.exe
   else
     $PACK pack --gems $M/gems --app $app --out $W/$name.db --skip-file $W/$name.skip $PACK_OPTS
+    if [ -f "$app/koh.dbsql" ]; then sqlite3 "$W/$name.db" < "$app/koh.dbsql"; fi
     $PACK join $W/$name.linked.exe $W/$name.db $M/out/$name.exe
   fi
   ls -la $M/out/$name.exe; ldd $M/out/$name.exe

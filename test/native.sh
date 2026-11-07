@@ -52,16 +52,30 @@ printf '%-20s %-7s %8s  %s\n' app result size ""
 for d in "$STAGE"/*/; do
   name=$(basename "$d"); d=${d%/}; log=$LOGS/$name.log
   if [ "$name" = pg ]; then
-    if command -v brew >/dev/null 2>&1; then
-      prefix="$(brew --prefix postgresql@14 2>/dev/null || true)"
-      if [ -n "$prefix" ] && [ -x "$prefix/bin/pg_ctl" ]; then
-        export PATH="$prefix/bin:$PATH"
-        [ -f "$prefix/var/postgresql@14/PG_VERSION" ] || "$prefix/bin/initdb" -D "$prefix/var/postgresql@14" >/dev/null 2>&1 || true
-        "$prefix/bin/pg_ctl" -D "$prefix/var/postgresql@14" -l "$prefix/var/postgresql@14/postgres.log" -o "-p 5432 -i" start >/dev/null 2>&1 || true
-        for _ in $(seq 1 30); do pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 && break; sleep 1; done
-        psql -d postgres -c "CREATE USER postgres WITH PASSWORD 'example' SUPERUSER LOGIN;" >/dev/null 2>&1 || true
-        psql -d postgres -c "ALTER USER postgres WITH SUPERUSER PASSWORD 'example';" >/dev/null 2>&1 || true
+    if [ -z "$(command -v pg_ctl || true)" ] && command -v brew >/dev/null 2>&1; then
+      formula="$(brew list --formula 2>/dev/null | grep '^postgresql@' | sort -V | tail -1 || true)"
+      if [ -z "$formula" ]; then
+        brew install postgresql@17 >/dev/null 2>&1 || brew install postgresql >/dev/null 2>&1 || true
+        formula="$(brew list --formula 2>/dev/null | grep '^postgresql@' | sort -V | tail -1 || true)"
       fi
+      if [ -n "$formula" ]; then
+        prefix="$(brew --prefix "$formula" 2>/dev/null || true)"
+        if [ -n "$prefix" ] && [ -x "$prefix/bin/pg_ctl" ]; then export PATH="$prefix/bin:$PATH"; fi
+      fi
+    fi
+    if command -v pg_ctl >/dev/null 2>&1; then
+      PGDATA="${KOH_WORK:-${M}}/test-pgdata"
+      if [ ! -f "$PGDATA/PG_VERSION" ]; then
+        rm -rf "$PGDATA"
+        mkdir -p "$PGDATA"
+        initdb -D "$PGDATA" >/dev/null 2>&1 || true
+      fi
+      if ! pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
+        pg_ctl -D "$PGDATA" -l "$PGDATA/postgres.log" -o "-p 5432 -i" start >/dev/null 2>&1 || true
+        for _ in $(seq 1 30); do pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 && break; sleep 1; done
+      fi
+      psql -d postgres -c "CREATE USER postgres WITH PASSWORD 'example' SUPERUSER LOGIN;" >/dev/null 2>&1 || true
+      psql -d postgres -c "ALTER USER postgres WITH SUPERUSER PASSWORD 'example';" >/dev/null 2>&1 || true
     fi
   fi
   wanted "$name" || continue

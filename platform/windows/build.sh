@@ -48,6 +48,10 @@ drop_stdlib_ext() {
 }
 build_app() {
   name=$1; app=$A/$1; EXTA=""; REG=""; DECL=""; GEMLIBS=""; : > $W/$name.skip
+  echo "koh cli sanity:"
+  ruby "$K/exe/koh" --help 2>&1 | head -8 || true
+  echo "gem list:"
+  ruby -e 'p Gem.loaded_specs["kohakutou"]&.version' 2>&1 | head -5 || true
   cp ext/extinit.c $W/extinit.c
   ALLA=$(find ext -name '*.a' | sort | tr '\n' ' ')
   for g in $($PACK closure $M/gems $(cat $app/koh.gems) | tr -d '\r'); do  # Ruby's puts writes CRLF here

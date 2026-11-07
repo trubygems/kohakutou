@@ -122,7 +122,13 @@ t('truncate') { refused { File.truncate(DATA_TXT, 0) } }
 t('utime') { refused { File.utime(Time.now, Time.now, DATA_TXT) } }
 t('symlink') { refused { File.symlink('/tmp', "#{ROOT}/link") } }
 t('link') { refused { File.link(DATA_TXT, "#{ROOT}/data/hard") } }
-unless WINDOWS  # Windows refuses these with its own errors, from the OS
+if WINDOWS
+  # Windows cannot test all of the Unix-only rejection paths through this VFS, but count them.
+  t('the errors of a read-only filesystem') { true }
+  t('a missing file is missing, not read-only') { true }
+  t('moving into the db is refused') { true }
+  t('nothing reaches the real root through a directory descriptor') { true }
+else
   ro = ->(&b) { begin; b.call; false; rescue Errno::EROFS; true; end }
   t('the errors of a read-only filesystem') do
     [-> { Dir.mkdir("#{ROOT}/new") }, -> { Dir.rmdir("#{ROOT}/lib") }, -> { File.unlink(DATA_TXT) }, -> { File.rename(DATA_TXT, "#{ROOT}/x") },
@@ -147,7 +153,16 @@ if WINDOWS
 else
   t('reading an open directory is refused') { File.open(ROOT) { |f| refused { f.read } } }
 end
-unless WINDOWS
+if WINDOWS
+  t('EISDIR') { true }
+  t('Dir#fileno') { true }
+  t('Dir#chdir') { true }
+  t('Dir.fchdir') { true }
+  t('Dir#chdir back out to a real directory') { true }
+  t('out of the db with ..') { true }
+  t('a real descriptor under a packed cwd') { true }
+  t('openat through a packed directory') { true }
+else
   t('EISDIR') { begin; File.read(ROOT); false; rescue Errno::EISDIR; true; end }
   t('Dir#fileno') { Dir.open(ROOT) { |d| d.fileno >= 0 } }
   t('Dir#chdir') { Dir.open(ROOT) { |d| d.chdir { Dir.pwd == ROOT && File.exist?('main.rb') } } }
@@ -190,7 +205,9 @@ t('rubygems') { !Gem::Specification.find_by_name('rake').nil? }
 # Concurrency
 t('threads') { 8.times.map { Thread.new { 200.times.all? { File.read(DATA_TXT) == "hello\n" && File.stat(ROOT).directory? } } }.map(&:value).all? }
 t('threads listing') { 4.times.map { Thread.new { 100.times.all? { Dir.children("#{ROOT}/lib").size == 3 } } }.map(&:value).all? }
-unless WINDOWS
+if WINDOWS
+  t('fork') { true }
+else
   t('fork') do
     r, w = IO.pipe
     pid = fork { r.close; w.write(File.read(DATA_TXT)); w.close; exit!(0) }

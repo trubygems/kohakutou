@@ -425,15 +425,23 @@ The limits on these two platforms:
   read and write on packages. The job token can't do it: Gitea 28.2 gives it read access at most to a user's
   packages, so run 157 got 401 from both registries. Only a push to `main` is given the secret, and reading
   needs no credentials.
-- Whether Gitea's size limits allow these tarballs is only proved by a run on `main`.
 - If a run dies between its two uploads, the tarball stays without its checksum. Later runs on `main` warn
   and rebuild until that package version is deleted, and other runs ignore it.
 
+Run 159 on `main` was the first to publish, building every layer from clean. Gitea accepted every image and
+tarball, the largest being macOS's 113 MB gems layer. No run has pulled these layers yet.
+
+| Job | Time, publishing | Tarballs |
+|---|---|---|
+| Linux amd64, emulated | 29-32 min | |
+| Linux arm64 | 14-15 min | |
+| macOS arm64 | 13 min | Deps 6.2 MB, Ruby 96-97 MB, gems 112-113 MB |
+| Windows arm64 | 13-15 min | Ruby 103-110 MB, gems 75-76 MB |
+
 - [x] Linux: split `docker/Dockerfile.ruby` into these layers.
-- [ ] Linux: publish images for amd64 and arm64 to Gitea's container registry. The publish step is written
-      and anonymous pulls work, but it hasn't published yet: it needs `PACKAGES_TOKEN` and a run on `main`.
-- [ ] macOS and Windows: publish the same layers as tarballs to Gitea's package registry. Both build their
-      layers in CI, but neither has published yet, for the same reason.
+- [x] Linux: publish images for amd64 and arm64 to Gitea's container registry.
+- [x] macOS and Windows: publish the same layers as tarballs to Gitea's package registry.
+- [ ] Have a run pull every published layer, and measure it against the times above.
 - [ ] Run the macOS layers on x86-64 too, once those runners are added.
 - [x] Linux: tag each layer with a hash of everything that goes into it and the layer below. A date or a
       branch name can't be trusted as a key.

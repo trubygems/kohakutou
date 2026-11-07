@@ -75,6 +75,8 @@ build_app() {
       for tok in $(sed -n 's/^LIBS = //p' $d/Makefile); do
         # nokogiri adds this whenever the SDK has it, though its libxml2 is built without lzma and never calls it.
         [ "$tok" != -llzma ] || continue
+        # pg elicits libpq; the app's koh.libs provides a complete static archive.
+        [ "$tok" != -lpq ] || continue
         case "$tok" in *.a|-l*) case " $GEMLIBS " in *" $tok "*) ;; *) GEMLIBS="$GEMLIBS $tok" ;; esac ;; esac
       done
       F=$T.so; [ -n "$P" ] && F=$P/$T.so

@@ -103,7 +103,7 @@ build_app() {
     DLLIBS="$W/$name.static.o -liconv -lc++ -framework Security -framework SystemConfiguration -framework IOKit"
   fi
   if [ "${KOH_RUNTIME_ONLY-0}" = 1 ]; then
-    head -c 16384 /dev/zero > $W/$name.db
+    ruby -r zlib -e 'd = "\0" * 16384; crc = Zlib.crc32(d[0, 68]); crc = Zlib.crc32(d[72, 16384 - 72], crc); d[68, 4] = [crc].pack("N"); File.binwrite(ARGV[0], d)' "$W/$name.db"
   else
     $PACK pack --gems $M/gems --app $app --out $W/$name.db --skip-file $W/$name.skip $PACK_OPTS
     [ ! -f $app/koh.dbsql ] || sqlite3 $W/$name.db < $app/koh.dbsql  # a test changing what's packed

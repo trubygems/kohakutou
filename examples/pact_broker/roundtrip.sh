@@ -48,7 +48,8 @@ start_broker() {
   docker run -d $PLATFORM_ARG --name $BROKER $BROKER_NET --tmpfs /tmp -v $VOLUME:/data \
     -e PACT_BROKER_DATABASE_NAME=/data/broker.sqlite3 $BROKER_IMAGE >/dev/null || exit 1
   local start; start=$(now_ms)
-  for _ in $(seq 1 300); do
+  # A generous limit, as other jobs may be compiling on this daemon: a first start usually takes 5-8 s.
+  for _ in $(seq 1 1200); do
     if curl -fs -o /dev/null $HOST/diagnostic/status/heartbeat; then
       echo "      broker ready after $(( $(now_ms) - start )) ms"; return 0
     fi

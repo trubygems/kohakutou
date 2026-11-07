@@ -3,10 +3,9 @@
 # usage: native.sh [app...]    Runs every app unless some are named. Run platform/macos/build-ruby.sh or platform/native-layers.sh ensure first.
 # Optional env: KOH_WORK and KOH_RUBY_SERIES, see platform/macos/env.sh.
 #
-# Not covered here, because a Mac can't do them or because the Mach-O section rules them out:
+# Not covered here, because a Mac can't do them:
 #   an empty image        so each binary instead has to link only system libraries, which is checked
 #   a koh.service         apps that need one (pg), and any koh.setup that needs Alpine, are skipped
-#   a prebuilt runtime    the database is linked in, so there's no joining one to a runtime
 set -u
 K=$(cd "$(dirname "$0")/.." && pwd)
 . "$K/platform/macos/env.sh"; OUT=$M/out; export KOH_WORK=$M KOH_LIBDIR=$M/static-libs
@@ -88,6 +87,44 @@ if wanted no-debug-eval && [ -x "$OUT/hello" ]; then
   read -r -a args < "$K/examples/hello/koh.args"
   if [ "$(run env KOH_DEBUG_EVAL='puts "evaluated"' "$OUT/hello" "${args[@]}" 2>&1 | tail -1)" = "$(tail -1 "$K/examples/hello/koh.expect")" ]; then pass no-debug-eval
   else fail no-debug-eval "wanted hello's usual output"; fi
+fi
+
+if wanted macho; then
+  if ruby "$K/test/macho_test.rb" > "$LOGS/macho.log" 2>&1; then pass macho; else fail macho "see $LOGS/macho.log"; fi
+fi
+
+# What koh made has to be valid to Apple's tools, though it used none of them, and to run.
+check_tool_binary() {  # <binary> <app>
+  local name=$2-tool app=$K/examples/$2 args=() mib
+  mib=$(awk -v b="$(wc -c < "$1")" 'BEGIN{printf "%.1fM", b/1048576}')
+  if ! codesign -v --strict "$1" > "$LOGS/$name.log" 2>&1; then fail "$name" "bad signature, see $LOGS/$name.log" "$mib"; return; fi
+  if libs=$(foreign_libs "$1"); then fail "$name" "links $(echo "$libs" | tr '\n' ' ')" "$mib"; return; fi
+  [ -f "$app/koh.args" ] && read -r -a args < "$app/koh.args"
+  if run "$1" ${args[@]+"${args[@]}"} > "$RUN/out" 2>> "$LOGS/$name.log" && diff -q "$app/koh.expect" "$RUN/out" >/dev/null; then pass "$name" "$mib"
+  else fail "$name" "wrong output, see $LOGS/$name.log" "$mib"; fi
+}
+
+# The prebuilt runtime, and koh packaging apps onto it with no Ruby, compiler or Apple's tools on the PATH. CI has
+# fetched or built the runtime layer, which this keeps to, as it's what gets released.
+if wanted koh; then
+  if [ "$(cat "$M/.layer-runtime" 2>/dev/null)" = "$(bash "$K/platform/native-layers.sh" key runtime)" ] ||
+     sh "$K/platform/macos/build-runtime.sh" > "$LOGS/runtime.log" 2>&1; then
+    # A runtime with no app says so, rather than crashing.
+    run "$OUT/runtime" > "$RUN/out" 2> "$RUN/err"; rc=$?
+    if [ "$rc" = 70 ] && grep -q 'unreadable' "$RUN/err"; then pass runtime; else fail runtime "exit $rc: $(head -1 "$RUN/err" | cut -c1-80)"; fi
+    T=$RUN/tool; mkdir -p "$T/bin" "$T/apps"
+    cp "$OUT/koh" "$T/bin/koh"
+    for app in cli stdlib sinatra ffi; do cp -R "$K/examples/$app" "$T/apps/$app"; done
+    if ( cd "$T" && perl -e 'alarm 300; exec @ARGV' env -i PATH="$T/bin:/bin" HOME="$T" TMPDIR="$T" KOH_TOOL_APPS="$T/apps" sh "$K/test/tool-inner.sh" ) > "$LOGS/koh.log" 2>&1; then
+      pass koh
+      check_tool_binary "$T/out/cli-tool" cli
+      check_tool_binary "$T/out/stdlib-tool" stdlib
+    else
+      fail koh "see $LOGS/koh.log"; tail -5 "$LOGS/koh.log" | cut -c1-200
+    fi
+  else
+    fail runtime "not built, see $LOGS/runtime.log"
+  fi
 fi
 
 echo

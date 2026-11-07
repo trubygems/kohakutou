@@ -2,18 +2,20 @@
 # Gets the macOS and Windows build trees into $KOH_WORK, each built on the one below only when no tarball exists for its
 # inputs. These can't run in a container, so where docker/layers.sh has images this has tarballs:
 #
-#   macOS:    deps -> ruby -> gems
+#   macOS:    deps -> ruby -> gems -> runtime
 #   Windows:          ruby -> gems      MSYS2 provides what deps builds, and its packages are in the key instead
 #
 # usage: native-layers.sh key <layer>       prints the layer's key
 #        native-layers.sh ensure [layer]    gets that layer and those below it, default gems
+#        native-layers.sh fetch <layer>     gets only that layer, and fails if it isn't published
 #
 # Run on macOS, or in an MSYS2 CLANGARM64 shell. A key hashes everything going into the layer and the key of the layer
 # below. It includes $KOH_WORK, because Ruby's prefix and the gems' Makefiles hold that path, so CI uses a fixed one.
 # Reading needs no credentials, and if the registry can't be reached the layer is built here.
 #
-# There is no prebuilt runtime as Linux has, since these links put the database inside the binary. So gems is the top
-# layer, and each app still links. The tests' gems stay out: they take a minute, and would need their own key.
+# runtime is $KOH_WORK/out/runtime and out/koh, as platform/macos/build-runtime.sh makes them. Windows has none yet, so
+# gems is its top layer, and each app still links. The tests' gems stay out: they take a minute, and would need their
+# own key.
 #
 # Env:
 #   KOH_RUBY_SERIES     a series from ruby-versions, default 4.0
@@ -42,7 +44,7 @@ if [ -n "${MSYSTEM:-}" ]; then
   # A runner may point these at a file only its own shell can see.
   unset SSL_CERT_FILE CURL_CA_BUNDLE
 else
-  OS=macos; PLATFORM=macos-$(uname -m); LAYERS="deps ruby gems"
+  OS=macos; PLATFORM=macos-$(uname -m); LAYERS="deps ruby gems runtime"
   K=$(pwd); . platform/macos/env.sh
 fi
 S=$KOH_RUBY_SERIES; D=platform/$OS; TMP=$M/.layer-tmp
@@ -74,6 +76,8 @@ inputs() {
       grep "^$S " platform/ruby-versions; files platform/windows/build-ruby.sh ;;
     *-gems)
       files $D/install-gems.sh platform/hold-gems.sh ;;
+    macos-runtime)
+      files bin lib runtime tool platform/macos/build.sh platform/macos/build-runtime.sh platform/build-tool.sh ;;
   esac
 }
 
@@ -90,6 +94,7 @@ clear_layer() {
     deps) rm -rf "$M/deps" "$M/deps-src" ;;
     ruby) rm -rf "$M/ruby" "$M/ruby-$V" ;;
     gems) rm -rf "$M/gems" "$M/static-libs" ;;
+    runtime) rm -f "$M/out/runtime" "$M/out/koh" ;;
   esac
 }
 
@@ -102,6 +107,7 @@ build_layer() {
     windows-ruby) bash platform/windows/build-ruby.sh ;;
     macos-gems) sh platform/macos/install-gems.sh ;;
     windows-gems) bash platform/windows/install-gems.sh ;;
+    macos-runtime) sh platform/macos/build-runtime.sh ;;
   esac
 }
 
@@ -113,6 +119,7 @@ pack_layer() {
     ruby) tar -czf "$2" -C "$M" --exclude "ruby-$V/test" --exclude "ruby-$V/spec" --exclude "ruby-$V/benchmark" \
             --exclude "ruby-$V/doc" --exclude "ruby-$V/sample" --exclude '*.log' ruby "ruby-$V" ;;
     gems) tar -czf "$2" -C "$M" gems static-libs ;;
+    runtime) tar -czf "$2" -C "$M" out/runtime out/koh ;;
   esac
 }
 
@@ -196,6 +203,15 @@ case "${1:-}" in
       [ "$layer" != "$target" ] || break
     done
     rm -rf "$TMP" ;;
+  fetch)
+    [ $# = 2 ] || die "usage: $0 fetch <layer>"
+    mkdir -p "$TMP"
+    k=$(key "$2"); sum=$(published "$2" "$k")
+    # The key has the compiler and SDK in it, so a moved runner image needs main to run again as well.
+    [ -n "$sum" ] || die "$2 $k isn't published. Only a commit whose $2 main has built, on this runner image, can be released."
+    fetch_layer "$2" "$k" "$sum"
+    echo "$k" > "$M/.layer-$2"
+    rm -rf "$TMP" ;;
   *)
-    die "usage: $0 key <layer> | ensure [layer]" ;;
+    die "usage: $0 key <layer> | ensure [layer] | fetch <layer>" ;;
 esac

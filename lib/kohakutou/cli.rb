@@ -10,19 +10,16 @@ require_relative 'install'
 
 module Kohakutou
   module CLI
-    # The binary a tool made from a prebuilt runtime is running as, which holds the runtime for what it builds.
-    SELF_EXE = '/proc/self/exe'
-
     USAGE = <<~TEXT
       usage: koh-pack <command>
 
         install --gems DIR --app DIR                      install an app's gems, none with native extensions
-        build --gems DIR --app DIR --out FILE [options]   make a Linux binary with this tool's prebuilt runtime
+        build --gems DIR --app DIR --out FILE [options]   make a binary with this tool's prebuilt runtime
         fits --gems DIR --app DIR                         say whether an app can use a prebuilt runtime
         pack --gems DIR --app DIR --out FILE [options]    pack an app and its gems into a database
         closure GEM_HOME ROOT...                          print the gems those roots need
         dltable OUT LIBDIR NM < koh.static                generate the dlopen table
-        join RUNTIME DB OUT                               make a Linux binary from a runtime and a database
+        join RUNTIME DB OUT                               make a binary from a runtime and a database
         --version
     TEXT
 
@@ -74,7 +71,8 @@ module Kohakutou
       refuse_blocked(o, 'build')
       Dir.mktmpdir('koh') do |dir|
         Packer.new(**o, out: "#{dir}/db").pack
-        Join.write(SELF_EXE, "#{dir}/db", o[:out], runtime_size: Join.runtime_size(SELF_EXE))
+        # The binary this tool is running as holds the runtime for what it builds. stub.c sets this.
+        Join.write(::KOH_EXE, "#{dir}/db", o[:out])
       end
       puts "built #{o[:out]}"
     end

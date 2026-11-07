@@ -230,12 +230,11 @@ pact_ffi clashes with Ruby's Onigmo, so symbol isolation isn't optional.
 that only another Kohakutou binary can read. It's on by default because the Rust verifier panics
 without one in `FROM scratch`.
 
-**Packing is a separate step on Linux.** The `koh` binary is a prebuilt runtime with the packer and all of
-Ruby's stdlib in its database, 18.6 MB. `koh install` and `koh build` take a pure-Ruby app from nothing to a
-binary with no Ruby, compiler or `sqlite3` on the machine, packing from the stdlib inside it and joining the
-result to the runtime it's running as. That only works for what the runtime holds, so it refuses the rest,
-and those still link. A spike showed the same works on macOS (see "Alternatives to try"), but it isn't built
-yet. Windows has no such tool.
+**Packing is a separate step on Linux and macOS.** The `koh` binary is a prebuilt runtime with the packer and
+all of Ruby's stdlib in its database, 18.6 MB on Linux and 17.0 MB on macOS. `koh install` and `koh build` take
+a pure-Ruby app from nothing to a binary with no Ruby, compiler or `sqlite3` on the machine, packing from the
+stdlib inside it and joining the result to the runtime it's running as. That only works for what the runtime
+holds, so it refuses the rest, and those still link. Windows has no such tool.
 
 **A Mach-O can be rewritten and signed without Apple's tools.** The database goes in `__KOH`, which `ld` places
 just before `__LINKEDIT`. About 140 lines of Ruby do the rest:
@@ -431,8 +430,8 @@ The limits:
 
 macOS and Windows can't run in containers, so `platform/native-layers.sh` keeps the same scheme with
 tarballs in Gitea's generic package registry, each with a `.sha256` that says it's complete. macOS has
-`deps -> ruby -> gems`. Windows has `ruby -> gems`, as MSYS2 provides what `deps` builds, so its package
-versions go in the key.
+`deps -> ruby -> gems -> runtime`. Windows has `ruby -> gems`, as MSYS2 provides what `deps` builds, so its
+package versions go in the key.
 
 The trees hold absolute paths: Ruby's prefix on macOS, and the gems' Makefiles on both, which on Windows
 also name MSYS2's includes. So CI uses fixed directories, `/Users/Shared/koh-<series>` and
@@ -509,18 +508,17 @@ the round trips and the tests, plus about 2 minutes of MSYS2 setup on Windows.
 
 - [x] Package without a compiler by adding the db to a prebuilt runtime, on Linux. `koh install` and `koh build`
       run with no Ruby, compiler or `sqlite3` on the machine, as the database is now written in Ruby. See
-      `platform/linux/build-tool.sh` and `test/tool.sh`. This only covers pure-Ruby apps and Ruby's own
+      `platform/build-tool.sh` and `test/tool.sh`. This only covers pure-Ruby apps and Ruby's own
       extensions, as other native gems still need a static link.
 - [x] Spike the same for macOS: replace the db in a linked binary and sign the result, with no linker and no
       Apple tools. It works. The findings are below.
-- [ ] Build it for macOS:
-  - Add the rewriter as `lib/kohakutou/macho.rb`, with tests.
-  - Add `KOH_RUNTIME_ONLY` to `platform/macos/build.sh`, linking a placeholder section of at least 16 KiB.
-  - Have `runtime/stub.c` give Ruby the path of the running binary. `koh` needs it to read its own runtime,
-    as macOS has no `/proc/self/exe`. The spike passed it in `KOH_EXE`.
-  - Make `Join` and `CLI::SELF_EXE` choose by platform.
-  - Build and release the macOS runtimes and tools in CI, and cover them in `test/native.sh`.
-  - Run the results on the oldest macOS we claim, using the homelab runners once they're added.
+- [x] Build it for macOS. `lib/kohakutou/macho.rb` does the rewrite, `platform/macos/build-runtime.sh` links the
+      runtime with a 16 KiB placeholder database and makes `koh`, and `runtime/stub.c` gives Ruby the path of the
+      running binary in `KOH_EXE`, as macOS has no `/proc/self/exe`. `test/native.sh` covers it on arm64, and a
+      `rel-*` tag releases the files. Publishing and releasing them has only run against a local stand-in for
+      Gitea, not on the real runners.
+- [ ] Run the macOS runtime and `koh` on the oldest macOS we claim, using the homelab runners once they're added.
+      Everything so far ran on one arm64 Mac, so native x86-64 hasn't run either.
 - [ ] A prebuilt runtime for Windows.
 - [ ] Use `mmap` instead of copying each file on open, then measure memory and startup.
 - [ ] Pin the Windows toolchain as macOS is pinned: a checksummed `llvm-mingw` release, with dependencies

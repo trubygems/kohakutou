@@ -34,10 +34,12 @@ static void use_db(unsigned char *m,unsigned long long n,time_t mtime){
 }
 #ifdef __APPLE__
 static void open_db(const char *argv0){
-  unsigned long n=0; struct stat st; uint32_t l=sizeof self; (void)argv0;
+  unsigned long n=0; struct stat st; char p[PATH_MAX]; uint32_t l=sizeof p; (void)argv0;
   unsigned char *m=getsectiondata(&_mh_execute_header,"__KOH","__db",&n);
   if(!m||!n) die("no code db section");
-  use_db(m,n,(!_NSGetExecutablePath(self,&l)&&!stat(self,&st))?st.st_mtime:0);
+  /* It may be relative, or go through a symlink. */
+  if(!_NSGetExecutablePath(p,&l)&&!realpath(p,self)) strlcpy(self,p,sizeof self);
+  use_db(m,n,(self[0]&&!stat(self,&st))?st.st_mtime:0);
 }
 #else
 /* /proc may not be there, as in a chroot or a minimal sandbox. The kernel passes the path it ran too. */
@@ -76,6 +78,9 @@ int main(int argc,char **argv){
   RUBY_INIT_STACK;
   ruby_init();
   open_db(argv[0]);
+  /* What koh builds from, without needing /proc, or anything at all on macOS. Ruby's own names can't say, as to Ruby
+     the script is /__koh__/app/main.rb. */
+  rb_define_global_const("KOH_EXE",rb_obj_freeze(rb_str_new_cstr(self)));
   koh_register_static_exts();
   int ruby=as_ruby();
   char **o=calloc(argc+7,sizeof(char*)); int c=0;

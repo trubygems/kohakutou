@@ -81,6 +81,8 @@ run_one stdlib-tool "$K/examples/stdlib"
 if [ -z "$ONLY" ]; then
   if [ -f "$OUT/database.passed" ]; then PASS=$((PASS+1)); row database ok - - - "the writer against real SQLite"
   else FAIL=$((FAIL+1)); row database FAIL - - - "see $OUT/database.log"; fi
+  if [ -f "$OUT/macho.passed" ]; then PASS=$((PASS+1)); row macho ok - - - "the Mach-O rewriter on a made-up binary"
+  else FAIL=$((FAIL+1)); row macho FAIL - - - "see $OUT/macho.log"; fi
 fi
 # What a smaller OpenSSL could break: digests, ciphers, keys and TLS, against itself.
 expect_line() {  # <row> <wanted last line> <docker run args...>

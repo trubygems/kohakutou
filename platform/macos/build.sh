@@ -13,6 +13,9 @@
 #
 # Takes KOH_TRIM, KOH_Z, KOH_CA and KOH_DEBUG as ../linux/build.sh does, and APPS, default "client broker pactffi", from
 # KOH_APPS, default examples/pact_broker.
+#
+# KOH_RUNTIME_ONLY=1 links a section of zeros instead of a packed app, for lib/kohakutou/macho.rb to replace. See
+# build-runtime.sh.
 K=$(cd "$(dirname "$0")/../.." && pwd); A=${KOH_APPS:-$K/examples/pact_broker}; PACK="ruby $K/bin/koh-pack"
 . "$K/platform/macos/env.sh"; D=$M/deps; RB=$M/ruby-$V
 PACK_OPTS="--skip-ext bundle,dylib"
@@ -99,8 +102,12 @@ build_app() {
     # What a Rust static library expects of the system.
     DLLIBS="$W/$name.static.o -liconv -lc++ -framework Security -framework SystemConfiguration -framework IOKit"
   fi
-  $PACK pack --gems $M/gems --app $app --out $W/$name.db --skip-file $W/$name.skip $PACK_OPTS
-  [ ! -f $app/koh.dbsql ] || sqlite3 $W/$name.db < $app/koh.dbsql  # a test changing what's packed
+  if [ "${KOH_RUNTIME_ONLY-0}" = 1 ]; then
+    head -c 16384 /dev/zero > $W/$name.db
+  else
+    $PACK pack --gems $M/gems --app $app --out $W/$name.db --skip-file $W/$name.skip $PACK_OPTS
+    [ ! -f $app/koh.dbsql ] || sqlite3 $W/$name.db < $app/koh.dbsql  # a test changing what's packed
+  fi
   clang -O2 -L$D/lib -Wl,-dead_strip -Wl,-sectcreate,__KOH,__db,$W/$name.db -Wl,-map,$W/$name.map -o $M/out/$name \
     $W/vfs.o $W/extinit.o $W/stub.o $ALLA $EXTA $GEMLIBS $DLLIBS enc/encinit.o enc/libenc.a enc/libtrans.a $(ruby -e 'print RbConfig::CONFIG["LIBRUBY_A"]') \
     -lssl -lcrypto -lyaml -lz -lsqlite3 $(ruby -e 'print RbConfig::CONFIG["LIBS"]') -lm -lpthread -ldl -lobjc -framework CoreFoundation 2>> $W/$name.link.log \

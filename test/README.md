@@ -19,8 +19,9 @@ volume took about 2 minutes on Apple silicon, with the Ruby image already built.
 | Examples | [`../examples`](../examples) | One kind of dependency each, compared with its `koh.expect` |
 | VFS | `apps/vfs` | 96 checks of what Ruby sees of the packed filesystem |
 | Prebuilt runtime | `inner.sh`, `run.sh` | An app's database on a runtime linked for a different app |
-| The koh binary | `tool.sh`, `run.sh` | Installing, packaging and refusing in a bare Alpine as an unprivileged user, then running what it made |
+| The koh binary | `tool.sh`, `run.sh`, `native.sh` | Installing, packaging and refusing with no Ruby or compiler, then running what it made. On Linux in a bare Alpine as an unprivileged user, on macOS under `env -i` |
 | Database writer | `database_test.rb` | The writer against real SQLite, at each size where the file format changes |
+| Mach-O rewriter | `macho_test.rb` | Replacing the database in a made-up binary and signing it, and refusing what it doesn't know |
 | TLS | `apps/tls` | Digests, ciphers, keys and TLS 1.2 and 1.3 |
 | Round trip | `../examples/pact_broker/roundtrip.sh` | Broker and client over HTTP, as in CI |
 | Pact through FFI | `../examples/pact_broker/pactffi` | A contract test through a Rust library, as in CI |
@@ -51,5 +52,6 @@ the same across apps, or a version an app didn't ask for could be linked.
 These run on Linux through `build.sh` and `run.sh`, and on macOS through `native.sh`, in CI and locally.
 
 `native.sh` can't run an app in an empty image, so it checks instead that each binary links only system
-libraries. It skips apps with a `koh.service` or `koh.libs`, and has no prebuilt runtime checks, as the
-database is linked in. Windows hasn't run any of this.
+libraries. It skips apps with a `koh.service` or `koh.libs`. Its runtime checks are that the bare runtime refuses
+its placeholder database, and that what `koh` makes on it is validly signed and runs. Windows hasn't run any of
+this.

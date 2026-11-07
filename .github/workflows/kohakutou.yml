@@ -115,13 +115,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # Fetched when published, otherwise built. Only main publishes, as later runs trust these layers.
-      - name: Get Ruby and gems
+      - name: Get Ruby, gems and the runtime
         env:
           KOH_LAYER_PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           KOH_LAYER_REBUILD: ${{ github.event_name == 'schedule' && '1' || '' }}
           KOH_LAYER_USER: ${{ github.repository_owner }}
           KOH_LAYER_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.PACKAGES_TOKEN || '' }}
-        run: bash platform/native-layers.sh ensure
+        run: bash platform/native-layers.sh ensure runtime
 
       - name: Build the binaries
         run: sh platform/macos/build.sh

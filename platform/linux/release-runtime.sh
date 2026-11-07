@@ -6,8 +6,9 @@
 #        release-runtime.sh publish <dir> <tag>       attaches what's in <dir> to the release on <tag>, made if need be
 #
 # Only a runtime published from main can be released, so collect fails rather than building one. Nothing here runs
-# what it pulls, so one job on either arch can do all of them. Linux only for now, as macOS and Windows links put the
-# database inside the binary, so those have no runtime to release.
+# what it pulls, so one job on either arch can do all of Linux. macOS's files need a Mac to fetch and check them, so
+# platform/macos/release-runtime.sh puts them in <dir> first, and collect adds their macos.entries to the manifest.
+# Windows has no runtime yet.
 #
 # Env for publish: GITHUB_SERVER_URL, GITHUB_REPOSITORY and GITHUB_TOKEN
 set -euo pipefail
@@ -18,7 +19,7 @@ ARCHES="amd64 arm64"
 die() { echo "$*" >&2; exit 1; }
 
 collect() {
-  local dir=$1 series version arch ref container file tool key entries=""
+  local dir=$1 series version arch ref container file tool key line entries=""
   mkdir -p "$dir"
   while read -r series version; do
     for arch in $ARCHES; do
@@ -37,6 +38,13 @@ collect() {
     {\"file\": \"$file\", \"ruby\": \"$version\", \"series\": \"$series\", \"os\": \"linux\", \"arch\": \"$arch\", \"key\": \"$key\", \"sha256\": \"$(sha256sum "$dir/$file" | cut -d' ' -f1)\", \"tool\": \"$tool\", \"tool_sha256\": \"$(sha256sum "$dir/$tool" | cut -d' ' -f1)\"}"
     done
   done < <(awk '!/^#/ && NF { print $1, $2 }' platform/ruby-versions)
+  if [ -f "$dir/macos.entries" ]; then
+    while IFS= read -r line; do
+      entries+=",
+$line"
+    done < "$dir/macos.entries"
+    rm "$dir/macos.entries"
+  fi
   printf '{\n  "commit": "%s",\n  "runtimes": [%s\n  ]\n}\n' "$(git rev-parse HEAD)" "$entries" > "$dir/manifest.json"
   (cd "$dir" && sha256sum koh-* manifest.json > SHA256SUMS)
 }
@@ -55,7 +63,7 @@ publish() {
   else
     # A draft until every file is there, so nobody finds half a release.
     release=$(api POST releases -H 'Content-Type: application/json' \
-           -d "{\"tag_name\": \"$tag\", \"name\": \"$tag\", \"draft\": true, \"body\": \"Prebuilt runtimes for Linux, and the koh binary that packages an app onto one. See manifest.json for what each one is.\"}")
+           -d "{\"tag_name\": \"$tag\", \"name\": \"$tag\", \"draft\": true, \"body\": \"Prebuilt runtimes for Linux and macOS, and the koh binary that packages an app onto one. See manifest.json for what each one is.\"}")
     created=1
   fi
   # The release's own id comes first in the response.

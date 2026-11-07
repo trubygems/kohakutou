@@ -7,11 +7,11 @@ COPY bin /koh/bin
 COPY lib /koh/lib
 COPY runtime /koh/runtime
 COPY platform/linux/build.sh /koh/platform/linux/build.sh
-COPY platform/linux/build-tool.sh /koh/platform/linux/build-tool.sh
+COPY platform/build-tool.sh /koh/platform/build-tool.sh
 COPY platform/hold-gems.sh /koh/platform/hold-gems.sh
 COPY tool /koh/tool
 RUN mkdir -p /gems/gems /apps/runtime && : > /apps/runtime/koh.gems && APPS=runtime KOH_RUNTIME_ONLY=1 sh /koh/platform/linux/build.sh
-RUN PATH=/opt/ruby/bin:$PATH sh /koh/platform/linux/build-tool.sh /w/runtime.runtime /w/koh
+RUN PATH=/opt/ruby/bin:$PATH sh /koh/platform/build-tool.sh /w/runtime.runtime /w/koh
 
 FROM scratch
 COPY --from=link /w/runtime.runtime /koh-runtime

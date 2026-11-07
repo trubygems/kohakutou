@@ -1,7 +1,9 @@
 #!/bin/sh
-# Runs inside the bare image, driven by test/tool.sh. Stops at the first thing that's wrong.
+# Runs inside the bare image, driven by test/tool.sh, or on a Mac with those tools off the PATH, driven by test/native.sh.
+# Stops at the first thing that's wrong.
 set -eu
 fail() { echo "FAIL $*"; exit 1; }
+APPS=${KOH_TOOL_APPS:-/apps}
 
 # There's no testing "no compiler" where there is one.
 for t in ruby gem gcc cc sqlite3; do
@@ -12,9 +14,9 @@ echo "koh $(koh --version)"
 mkdir -p out
 
 package() {  # <app>
-  koh install --gems "gems-$1" --app "/apps/$1"
-  koh fits --gems "gems-$1" --app "/apps/$1"
-  koh build --gems "gems-$1" --app "/apps/$1" --out "out/$1-tool"
+  koh install --gems "gems-$1" --app "$APPS/$1"
+  koh fits --gems "gems-$1" --app "$APPS/$1"
+  koh build --gems "gems-$1" --app "$APPS/$1" --out "out/$1-tool"
 }
 package cli
 package stdlib
@@ -27,9 +29,9 @@ refuses() {  # <text it has to say> <command...>
     *) fail "$* said: $out" ;;
   esac
 }
-refuses 'has a native extension' koh install --gems gems-sinatra --app /apps/sinatra
-refuses 'the app has a koh.static' koh build --gems gems-ffi --app /apps/ffi --out out/ffi
-refuses 'the app has a koh.static' koh fits --gems gems-ffi --app /apps/ffi
+refuses 'has a native extension' koh install --gems gems-sinatra --app "$APPS/sinatra"
+refuses 'the app has a koh.static' koh build --gems gems-ffi --app "$APPS/ffi" --out out/ffi
+refuses 'the app has a koh.static' koh fits --gems gems-ffi --app "$APPS/ffi"
 
 # A gem with an extension already installed, as install would have stopped before one.
 mkdir -p native/specifications native/gems/fake-1.0 native-app

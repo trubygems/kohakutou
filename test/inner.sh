@@ -27,9 +27,10 @@ on_hello stdlib stdlib-prebuilt
 on_hello json-gem json-gem-prebuilt
 on_hello cext cext-prebuilt
 
-# The database writer against real SQLite. run.sh reports it.
+# The database writer against real SQLite, and the Mach-O rewriter, which no macOS is needed to check. run.sh reports them.
 if [ -z "${ONLY:-}" ]; then
-  mkdir -p /koh/test; cp /test/database_test.rb /koh/test/
+  mkdir -p /koh/test; cp /test/database_test.rb /test/macho_test.rb /koh/test/
   ruby /koh/test/database_test.rb > /out/database.log 2>&1 && : > /out/database.passed
+  ruby /koh/test/macho_test.rb > /out/macho.log 2>&1 && : > /out/macho.passed
 fi
 true

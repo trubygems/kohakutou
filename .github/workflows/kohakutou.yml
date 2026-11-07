@@ -226,6 +226,9 @@ jobs:
       - name: Measure the binaries
         run: sh platform/sizes.sh windows-arm64-ruby-${{ matrix.ruby }} "$(cygpath -u "$KOH_WORK")/out"
 
+      - name: Examples and tests
+        run: bash test/windows.sh
+
       - name: Round trip
         run: |
           K=$(cygpath -u "$KOH_WORK")

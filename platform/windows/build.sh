@@ -104,6 +104,7 @@ build_app() {
     cp $W/$name.linked.exe $M/out/$name.exe
   else
     $PACK pack --gems $M/gems --app $app --out $W/$name.db --skip-file $W/$name.skip $PACK_OPTS
+    if [ -f "$app/koh.dbsql" ]; then sqlite3 "$W/$name.db" < "$app/koh.dbsql"; ruby -I"$(cygpath -u "$K/lib")" -r kohakutou/database -e 'Kohakutou::Database.rechecksum(ARGV[0])' "$(cygpath -w "$W/$name.db")"; fi
     $PACK join $W/$name.linked.exe $W/$name.db $M/out/$name.exe
   fi
   ls -la $M/out/$name.exe; ldd $M/out/$name.exe

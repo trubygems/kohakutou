@@ -20,7 +20,8 @@ unset SSL_CERT_FILE CURL_CA_BUNDLE
 export PATH=$(cygpath -u "$M")/ruby/bin:$PATH
 set -e
 set -x
-RB=$M/ruby-$(ruby -e 'print RUBY_VERSION'); LIBRUBY=$(ruby -e 'print RbConfig::CONFIG["LIBRUBY_A"]')
+echo 'ruby eval test:'; ruby -e 'puts :ok' || true
+RB=$(ls -d "$M"/ruby-* | head -1); LIBRUBY=$(basename "$(ls "$RB"/lib/libruby*.a | head -1)")
 echo "ruby interpreter:"; command -v ruby || true; ruby -v || true
 echo "ruby dependencies:"
 cygcheck "$M/ruby/bin/ruby.exe" 2>&1 | head -40 || true

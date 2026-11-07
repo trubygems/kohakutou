@@ -234,7 +234,44 @@ without one in `FROM scratch`.
 Ruby's stdlib in its database, 18.6 MB. `koh install` and `koh build` take a pure-Ruby app from nothing to a
 binary with no Ruby, compiler or `sqlite3` on the machine, packing from the stdlib inside it and joining the
 result to the runtime it's running as. That only works for what the runtime holds, so it refuses the rest,
-and those still link. macOS and Windows have no such tool yet.
+and those still link. A spike showed the same works on macOS (see "Alternatives to try"), but it isn't built
+yet. Windows has no such tool.
+
+**A Mach-O can be rewritten and signed without Apple's tools.** The database goes in `__KOH`, which `ld` places
+just before `__LINKEDIT`. About 140 lines of Ruby do the rest:
+
+1. Resize `__KOH` and its section, rounded to 16K.
+2. Move `__LINKEDIT` and every file offset in the load commands by the same amount. No other segment moves,
+   so fixups, exports and the code are untouched.
+3. Drop the old signature and write a new ad hoc one: a SuperBlob holding a SHA-256 CodeDirectory, hashing 16K
+   pages on arm64 and 4K on x86-64, as `codesign` does.
+
+It raises on a load command or layout it doesn't know, so a linker change fails loudly. The output has to be a new
+file, because the kernel keeps a binary's signature state by vnode and kills one that's rewritten in place.
+
+What was measured, on one arm64 Mac running macOS 27:
+
+| Check | Result |
+|---|---|
+| Rewrite time | 20-35 ms, or 222 ms with a 150 MiB database |
+| Size, against the same app linked and signed by Apple's tools | 159 bytes smaller, as we leave out two special slots |
+| `codesign -v --strict` | Valid, including after shrinking `rails` to `hello`'s database and growing it back |
+| `nm -a`, `dyld_info -fixups`, `dyld_info -exports`, `otool -L`, `otool -tV` | Identical to the original |
+| Swapping out and back | Byte-identical, given the same identifier |
+| `koh` with a 16K placeholder runtime, Ruby 4.0 arm64 | 17.0 MB, 8.4 MB gzipped |
+| `koh install`, `fits` and `build` for `cli` and `stdlib`, under `env -i` with no Ruby on the PATH | Right output, each build about 0.5 s |
+| `koh` refusing `sinatra` (native extension) and `ffi` (`koh.static`) | Refused |
+| `codesign --force -s -` and `--remove-signature` over our output | Both work, and the re-signed binary runs |
+
+Ruby 3.4 and x86-64 passed the same `koh` checks, with x86-64 under Rosetta. Those three used an existing
+`out/hello` from before the move away from Homebrew as the runtime, not a placeholder, as they haven't been rebuilt.
+
+Limits:
+
+- **Gatekeeper is unchanged.** `spctl` rejects our signature and Apple's ad hoc one alike, so a quarantined download
+  still needs a Developer ID signature and notarization. Neither has been tried on a rewritten binary.
+- **Every app from one runtime shares its `LC_UUID`.** Crash reports can't tell them apart by UUID.
+- **Old Macs are untested**, as with everything on this platform. Native x86-64 is untested too.
 
 **Static musl means no glibc baseline to worry about**, unlike traveling-ruby's glibc 2.17. This has
 only been tested in containers, not across distros.
@@ -474,8 +511,17 @@ the round trips and the tests, plus about 2 minutes of MSYS2 setup on Windows.
       run with no Ruby, compiler or `sqlite3` on the machine, as the database is now written in Ruby. See
       `platform/linux/build-tool.sh` and `test/tool.sh`. This only covers pure-Ruby apps and Ruby's own
       extensions, as other native gems still need a static link.
-- [ ] The same for macOS, which links the db into `__KOH,__db` and signs afterwards, so it needs a spike on
-      rewriting the Mach-O and re-signing. Windows has no prebuilt runtime either.
+- [x] Spike the same for macOS: replace the db in a linked binary and sign the result, with no linker and no
+      Apple tools. It works. The findings are below.
+- [ ] Build it for macOS:
+  - Add the rewriter as `lib/kohakutou/macho.rb`, with tests.
+  - Add `KOH_RUNTIME_ONLY` to `platform/macos/build.sh`, linking a placeholder section of at least 16 KiB.
+  - Have `runtime/stub.c` give Ruby the path of the running binary. `koh` needs it to read its own runtime,
+    as macOS has no `/proc/self/exe`. The spike passed it in `KOH_EXE`.
+  - Make `Join` and `CLI::SELF_EXE` choose by platform.
+  - Build and release the macOS runtimes and tools in CI, and cover them in `test/native.sh`.
+  - Run the results on the oldest macOS we claim, using the homelab runners once they're added.
+- [ ] A prebuilt runtime for Windows.
 - [ ] Use `mmap` instead of copying each file on open, then measure memory and startup.
 - [ ] Pin the Windows toolchain as macOS is pinned: a checksummed `llvm-mingw` release, with dependencies
       built from source instead of MSYS2's unpinned packages.

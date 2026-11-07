@@ -26,6 +26,11 @@ for d in "$STAGE"/*/; do
     SKIP=$((SKIP+1)); row "$name" skip "needs a service or library not linked on Windows"; continue
   fi
   # App gems are installed by build/install-gems.sh; koh.install is Linux-oriented and not reproducible here.
+  if [ -f "$d/koh.setup" ]; then
+    if ! (cd "$d" && CC=clang AR=llvm-ar KOH_LIBDIR="$KOH_LIBDIR" bash koh.setup) >>"$log" 2>&1; then
+      FAIL=$((FAIL+1)); row "$name" FAIL "setup failed, see $log"; tail -10 "$log"; continue
+    fi
+  fi
   if ! APPS="$name" bash "$K/platform/windows/build.sh" >>"$log" 2>&1; then
     FAIL=$((FAIL+1)); row "$name" FAIL "not built, see $log"
     echo "=== diagnostics ==="; grep -nEi 'error|failed|undefined|cannot|No such' "$log" | grep -v 'LNK4217' | tail -30

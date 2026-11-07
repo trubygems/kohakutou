@@ -14,6 +14,8 @@ gem() { ruby $RB/bin/gem "$@"; }
 GI="install --no-document --install-dir $M/gems --platform ruby"
 # System libxml2 and libxslt, as nokogiri's own build of them expects a Unix toolchain here.
 [ -d $M/gems/gems/sqlite3-2.10.2 ] || gem $GI sqlite3 -v 2.10.2 -- --enable-system-libraries
+[ -d $M/gems/gems/bcrypt-3.1.22 ] || gem $GI bcrypt -v 3.1.22
+[ -d $M/gems/gems/msgpack-1.8.7 ] || gem $GI msgpack -v 1.8.7
 [ -d $M/gems/gems/pact_broker-client-1.78.0 ] || gem $GI pact_broker-client:1.78.0
 ls -d $M/gems/gems/nokogiri-* >/dev/null 2>&1 || gem $GI --force nokogiri -v 1.19.7 -- --use-system-libraries
 # Nokogiri builds its bundled libraries with mini_portile2; aarch64 Windows needs host normalization.

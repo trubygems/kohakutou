@@ -1,2 +1,2 @@
 # Builds the static library this example links.
-gcc -O2 -c demo.c -o /tmp/kohdemo.o && ar rcs "$KOH_LIBDIR/libkohdemo.a" /tmp/kohdemo.o
+${CC:-gcc} -O2 -c demo.c -o /tmp/kohdemo.o && ${AR:-ar} rcs "$KOH_LIBDIR/libkohdemo.a" /tmp/kohdemo.o

@@ -459,11 +459,12 @@ the round trips and the tests, plus about 2 minutes of MSYS2 setup on Windows.
       `kohakutou-build` and `kohakutou-layers`. It should be a dry run unless told to delete, as deleting is
       permanent, and it needs `PACKAGES_TOKEN` to list packages. Gitea's age-based cleanup rules don't fit, as
       a layer that hasn't changed in a while is old but still current.
-- [ ] Release the runtime layer as the prebuilt runtime, as it's the same artifact (stage 4 below). A `rel-*`
-      tag now runs `.github/workflows/release-runtime.yml`, which attaches each Linux runtime with
-      `manifest.json` and `SHA256SUMS`, and fails unless `main` has published that runtime. The tag can be pushed
-      or come from making the release in Gitea's UI, in which case the files join that release. No release has
-      been made yet. Nothing downloads these yet either, as packaging still expects the image.
+- [x] Release the runtime layer as the prebuilt runtime, as it's the same artifact (stage 4 below). A `rel-*`
+      tag runs `.github/workflows/release-runtime.yml`, which attaches each Linux runtime with `manifest.json`
+      and `SHA256SUMS`, and fails unless `main` has published that runtime. The tag can be pushed or come from
+      making the release in Gitea's UI, in which case the files join that release. `rel-0.0.2` was the first,
+      from a pushed tag in 20 s (run 171), so the UI path has only run against a mock. Nothing downloads these
+      yet, as packaging still expects the image.
 
 **3. Alternatives to try**
 

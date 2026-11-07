@@ -97,7 +97,7 @@ build_app() {
     llvm-nm -gj --defined-only $OURS 2>/dev/null | sed "/^$/d" | LC_ALL=C sort -u > $W/$name.ours
     : > $W/$name.rename
     for l in $(awk "!/^#/ {print \$1}" $app/koh.static | tr -d "\r"); do
-      lib=$L/$l.lib; [ -f "$lib" ] || lib=$L/$l.a
+      lib=$L/$l.lib; [ -f "$lib" ] || lib=$L/lib$l.a
       llvm-nm -gj --defined-only "$lib" 2>/dev/null | sed "/^$/d" | LC_ALL=C sort -u | LC_ALL=C comm -12 - $W/$name.ours | sed "s/.*/& koh_ruby_&/" >> $W/$name.rename
       DLLIBS="$DLLIBS $lib"
     done

@@ -24,6 +24,9 @@ for mp in "$M"/gems/gems/mini_portile2-*/; do
   (cd "$mp" && patch -p1 -N --silent --forward < "$K/platform/windows/patches/mini-portile-llvm-windows-triple.patch") || true
 done
 [ -d $M/gems/gems/pact_broker-2.122.0 ] || gem $GI puma:8.0.2 pact_broker:2.122.0
+[ -d $M/gems/gems/railties-8.1.4.1 ] || gem $GI railties -v 8.1.4.1
+[ -d $M/gems/gems/activerecord-8.1.4.1 ] || gem $GI activerecord -v 8.1.4.1
+[ -d $M/gems/gems/actionpack-8.1.4.1 ] || gem $GI actionpack -v 8.1.4.1
 [ -d $M/gems/gems/padrino-core-0.16.0.pre4 ] || gem $GI padrino-core -v 0.16.0.pre4
 # As in ../linux/prepare.sh. No arm64 gem is published, but only its Ruby and an unused DLL are in it.
 [ -d $M/gems/gems/ffi-1.17.4 ] || gem $GI ffi -v 1.17.4

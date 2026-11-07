@@ -208,7 +208,7 @@ Parts shared by all three:
 | `KOH_RUBY_SERIES` | `4.0` | Which line of `platform/ruby-versions` to build. On Linux, a `--build-arg` of the Ruby image |
 | `KOH_MACOS_MIN` | `11.0`, `13.0` on x86-64 | The oldest macOS a macOS build targets |
 | `KOH_LAYER_SERVER` | `$GITHUB_SERVER_URL`, else `https://git.local` | The Gitea `platform/native-layers.sh` uses |
-| `KOH_LAYER_PUBLISH` | off | Build missing layers from clean and upload them, with `KOH_LAYER_USER` and `KOH_LAYER_TOKEN`. Only `main` sets it |
+| `KOH_LAYER_PUBLISH` | off | Build missing layers from clean and upload them, with `KOH_LAYER_USER` and `KOH_LAYER_TOKEN`. Only `main` sets it, with the `PACKAGES_TOKEN` repository secret |
 | `KOH_LAYER_REBUILD` | off | Build every layer from clean, ignoring what's published. Uploads nothing |
 | `KOH_DEBUG` | 0 | Build a binary that runs the Ruby in `KOH_DEBUG_EVAL` and exits. Never for one you ship |
 | `KOH_TRACE` | off | At run time, print each packed file opened to stderr |
@@ -421,17 +421,19 @@ The limits on these two platforms:
   in the times above.
 - The tests' gems aren't in a layer, as they take about a minute and would need their own key.
 - The Windows `ruby` key moves whenever an MSYS2 package updates, until that toolchain is pinned (below).
-- The Windows half hasn't run yet, as only CI can run it. The script's shared code is what was tested on macOS.
-- Whether the job token can upload, and whether Gitea's size limits allow these tarballs, is only proved by
-  a run on `main`. Reading needs no credentials.
+- Publishing needs the `PACKAGES_TOKEN` repository secret, an access token of the repository's owner with
+  read and write on packages. The job token can't do it: Gitea 28.2 gives it read access at most to a user's
+  packages, so run 157 got 401 from both registries. Only a push to `main` is given the secret, and reading
+  needs no credentials.
+- Whether Gitea's size limits allow these tarballs is only proved by a run on `main`.
 - If a run dies between its two uploads, the tarball stays without its checksum. Later runs on `main` warn
   and rebuild until that package version is deleted, and other runs ignore it.
 
 - [x] Linux: split `docker/Dockerfile.ruby` into these layers.
 - [ ] Linux: publish images for amd64 and arm64 to Gitea's container registry. The publish step is written
-      and anonymous pulls work, but whether the job token can push is only proved by a run on `main`.
-- [ ] macOS and Windows: publish the same layers as tarballs to Gitea's package registry. The script and CI
-      steps are written and macOS is tested against a stand-in, but neither has run in CI or published yet.
+      and anonymous pulls work, but it hasn't published yet: it needs `PACKAGES_TOKEN` and a run on `main`.
+- [ ] macOS and Windows: publish the same layers as tarballs to Gitea's package registry. Both build their
+      layers in CI, but neither has published yet, for the same reason.
 - [ ] Run the macOS layers on x86-64 too, once those runners are added.
 - [x] Linux: tag each layer with a hash of everything that goes into it and the layer below. A date or a
       branch name can't be trusted as a key.

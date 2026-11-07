@@ -1,0 +1,29 @@
+#!/bin/bash
+# Installs the pact binaries' gems to $KOH_WORK/gems and their static library to $KOH_WORK/static-libs, and whichever of
+# them are already there it leaves. In an MSYS2 CLANGARM64 shell. Runs when building the gems layer, see
+# ../native-layers.sh, and from build.sh.
+HERE=$(cd "$(dirname "$0")" && pwd -W); K=$(cd "$HERE/../.." && pwd -W)
+M=$(cygpath -m "${KOH_WORK:-$HOME/koh}")
+unset GEM_HOME GEM_PATH RUBYOPT RUBYLIB
+# A runner may point these at a file only its own shell can see; this MSYS2 has its own /tmp and its own CA bundle.
+unset SSL_CERT_FILE CURL_CA_BUNDLE
+export PATH=$(cygpath -u "$M")/ruby/bin:$PATH
+set -e
+RB=$M/ruby-$(ruby -e 'print RUBY_VERSION')
+gem() { ruby $RB/bin/gem "$@"; }
+GI="install --no-document --install-dir $M/gems --platform ruby"
+# System libxml2 and libxslt, as nokogiri's own build of them expects a Unix toolchain here.
+[ -d $M/gems/gems/sqlite3-2.10.2 ] || gem $GI sqlite3 -v 2.10.2 -- --enable-system-libraries
+[ -d $M/gems/gems/pact_broker-client-1.78.0 ] || gem $GI pact_broker-client:1.78.0
+ls -d $M/gems/gems/nokogiri-* >/dev/null 2>&1 || gem $GI --force nokogiri -v 1.19.7 -- --use-system-libraries
+[ -d $M/gems/gems/pact_broker-2.122.0 ] || gem $GI puma:8.0.2 pact_broker:2.122.0
+[ -d $M/gems/gems/padrino-core-0.16.0.pre4 ] || gem $GI padrino-core -v 0.16.0.pre4
+# As in ../linux/prepare.sh. No arm64 gem is published, but only its Ruby and an unused DLL are in it.
+[ -d $M/gems/gems/ffi-1.17.4 ] || gem $GI ffi -v 1.17.4
+[ -d $M/gems/gems/pact-ffi-0.5.8.1-x64-mingw-ucrt ] || gem install --no-document --install-dir $M/gems --ignore-dependencies --platform x64-mingw-ucrt pact-ffi -v 0.5.8.1
+KOH_GEM="ruby $RB/bin/gem" sh $K/platform/hold-gems.sh $M/gems
+L=$M/static-libs; mkdir -p $L
+if [ ! -f $L/pact_ffi.lib ]; then
+  F=pact_ffi-windows-aarch64.lib.gz; U=https://github.com/pact-foundation/pact-reference/releases/download/libpact_ffi-v0.5.8/$F
+  ( cd $L && curl -fsSL -O $U && curl -fsSL -O $U.sha256 && sha256sum -c $F.sha256 && gunzip -c $F > pact_ffi.lib && rm $F $F.sha256 )
+fi

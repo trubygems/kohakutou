@@ -1,6 +1,6 @@
 #!/bin/bash
 # The examples and test apps built and run on this Mac, with the same koh.* files as build.sh and run.sh.
-# usage: native.sh [app...]    Runs every app unless some are named. Run platform/macos/build-ruby.sh first.
+# usage: native.sh [app...]    Runs every app unless some are named. Run platform/macos/build-ruby.sh or platform/native-layers.sh ensure first.
 # Optional env: KOH_WORK and KOH_RUBY_SERIES, see platform/macos/env.sh.
 #
 # Not covered here, because a Mac can't do them or because the Mach-O section rules them out:

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Native Windows build, run in an MSYS2 CLANGARM64 shell, after ./build-ruby.sh.
+# Native Windows build, run in an MSYS2 CLANGARM64 shell, after ./build-ruby.sh or ../native-layers.sh ensure.
 # Binaries go to $KOH_WORK/out. Takes KOH_TRIM, KOH_Z, KOH_CA and KOH_DEBUG as ../linux/build.sh does, and APPS, default "client broker pactffi".
 #
 # What differs from ../linux/build.sh:
@@ -18,24 +18,8 @@ unset SSL_CERT_FILE CURL_CA_BUNDLE
 export PATH=$(cygpath -u "$M")/ruby/bin:$PATH
 set -e
 RB=$M/ruby-$(ruby -e 'print RUBY_VERSION'); LIBRUBY=$(ruby -e 'print RbConfig::CONFIG["LIBRUBY_A"]')
-W=$M/w; mkdir -p $W $M/out
-gem() { ruby $RB/bin/gem "$@"; }
-GI="install --no-document --install-dir $M/gems --platform ruby"
-# System libxml2 and libxslt, as nokogiri's own build of them expects a Unix toolchain here.
-[ -d $M/gems/gems/sqlite3-2.10.2 ] || gem $GI sqlite3 -v 2.10.2 -- --enable-system-libraries
-[ -d $M/gems/gems/pact_broker-client-1.78.0 ] || gem $GI pact_broker-client:1.78.0
-ls -d $M/gems/gems/nokogiri-* >/dev/null 2>&1 || gem $GI --force nokogiri -- --use-system-libraries
-[ -d $M/gems/gems/pact_broker-2.122.0 ] || gem $GI puma pact_broker:2.122.0
-[ -d $M/gems/gems/padrino-core-0.16.0.pre4 ] || gem $GI padrino-core -v 0.16.0.pre4
-# As in ../linux/prepare.sh. No arm64 gem is published, but only its Ruby and an unused DLL are in it.
-[ -d $M/gems/gems/ffi-1.17.4 ] || gem $GI ffi -v 1.17.4
-[ -d $M/gems/gems/pact-ffi-0.5.8.1-x64-mingw-ucrt ] || gem install --no-document --install-dir $M/gems --ignore-dependencies --platform x64-mingw-ucrt pact-ffi -v 0.5.8.1
-KOH_GEM="ruby $RB/bin/gem" sh $K/platform/hold-gems.sh $M/gems
-L=$M/static-libs; mkdir -p $L
-if [ ! -f $L/pact_ffi.lib ]; then
-  F=pact_ffi-windows-aarch64.lib.gz; U=https://github.com/pact-foundation/pact-reference/releases/download/libpact_ffi-v0.5.8/$F
-  ( cd $L && curl -fsSL -O $U && curl -fsSL -O $U.sha256 && sha256sum -c $F.sha256 && gunzip -c $F > pact_ffi.lib && rm $F $F.sha256 )
-fi
+W=$M/w; L=$M/static-libs; mkdir -p $W $M/out
+bash $HERE/install-gems.sh
 cd $RB
 ARCH=$(ruby -e 'print RbConfig::CONFIG["arch"]')
 INC="-I$RB -I$RB/include -I$RB/.ext/include/$ARCH -I$W"  # not include/ruby: its io.h would shadow the CRT's

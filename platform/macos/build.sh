@@ -1,5 +1,5 @@
 #!/bin/sh
-# Native macOS build: run build-ruby.sh first. Binaries go to $KOH_WORK/out.
+# Native macOS build: run build-ruby.sh or ../native-layers.sh ensure first. Binaries go to $KOH_WORK/out.
 #
 # What differs from ../linux/build.sh:
 # - ld64 has no --wrap, so runtime/vfs.c defines libc's own symbols and finds the real ones with dlsym.
@@ -21,27 +21,10 @@ PACK_OPTS="--skip-ext bundle,dylib"
 [ "${KOH_CA-1}" != 1 ] || PACK_OPTS="$PACK_OPTS --ca-file /etc/ssl/cert.pem"
 [ "${KOH_DEBUG-0}" != 1 ] || PACK_OPTS="$PACK_OPTS --debug"
 export PATH=$M/ruby/bin:$D/bin:$PATH PKG_CONFIG_LIBDIR=/nonexistent
-GI="gem install --no-document --install-dir $M/gems --platform ruby"
 set -e
 [ "$(ruby -e 'print RUBY_VERSION')" = "$V" ] || { echo "$M/ruby isn't Ruby $V, so run build-ruby.sh or use another KOH_WORK"; exit 1; }
-W=$M/w; mkdir -p $W $D/bin
-# nokogiri's installer unpacks with xzcat, which macOS doesn't have, though its tar reads xz. Building xz instead
-# would put a liblzma where nokogiri's extconf finds and links it.
-printf '#!/bin/sh\nexec /usr/bin/tar -cf - "@$1"\n' > $D/bin/xzcat; chmod +x $D/bin/xzcat
-[ -d $M/gems/gems/sqlite3-2.10.2 ] || $GI sqlite3 -v 2.10.2 -- --enable-system-libraries --with-sqlite3-dir=$D
-[ -d $M/gems/gems/pact_broker-client-1.78.0 ] || $GI pact_broker-client:1.78.0
-ls $M/gems/gems/nokogiri-*/ports/*/libxml2/*/lib/libxml2.a >/dev/null 2>&1 || $GI --force nokogiri -v 1.19.7 -- --disable-clean
-[ -d $M/gems/gems/pact_broker-2.122.0 ] || $GI puma:8.0.2 pact_broker:2.122.0
-[ -d $M/gems/gems/padrino-core-0.16.0.pre4 ] || $GI padrino-core -v 0.16.0.pre4
-# As in ../linux/prepare.sh, the gem for its Ruby and the static build of the same library version.
-[ -d $M/gems/gems/ffi-1.17.4 ] || $GI ffi -v 1.17.4
-[ -d $M/gems/gems/pact-ffi-0.5.8.1-$(uname -m)-darwin ] || gem install --no-document --install-dir $M/gems --ignore-dependencies --platform $(uname -m)-darwin pact-ffi -v 0.5.8.1
-sh $K/platform/hold-gems.sh $M/gems
-L=$M/static-libs; mkdir -p $L
-if [ ! -f $L/libpact_ffi.a ]; then
-  F=libpact_ffi-macos-$(uname -m | sed s/arm64/aarch64/).a.gz; U=https://github.com/pact-foundation/pact-reference/releases/download/libpact_ffi-v0.5.8/$F
-  ( cd $L && curl -fsSL -O $U && curl -fsSL -O $U.sha256 && shasum -a 256 -c $F.sha256 && gunzip -c $F > libpact_ffi.a && rm $F $F.sha256 )
-fi
+W=$M/w; L=$M/static-libs; mkdir -p $W
+sh $K/platform/macos/install-gems.sh
 cd $RB; mkdir -p $M/out
 ARCH=$(ruby -e 'print RbConfig::CONFIG["arch"]')
 INC="-I$RB -I$RB/include -I$RB/.ext/include/$ARCH -I$RB/include/ruby -I$D/include -I$W"

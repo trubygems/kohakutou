@@ -1,0 +1,9 @@
+# docker/layers.sh builds from the repository root. Only what a layer copies goes into its context.
+*
+!bin
+!lib
+!runtime
+!platform
+!examples
+!test/apps
+!test/prepare-app.sh

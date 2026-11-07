@@ -2,28 +2,14 @@
 # Runs inside the Ruby image, driven by test/build.sh. Apps are in /apps/<name>, binaries go to /out.
 # One app failing to build doesn't stop the others, as run.sh reports each one.
 export PATH=/opt/ruby/bin:$PATH KOH_LIBDIR=${KOH_LIBDIR:-/gems/static-libs}
-GI="gem install --no-document --install-dir /gems --platform ruby"
-mkdir -p "$KOH_LIBDIR" /gems/.installed /out
-
-prepare() {  # runs the app's koh.setup, and installs its koh.install lines once each
-  [ ! -f koh.setup ] || sh koh.setup || return 1
-  [ -f koh.install ] || return 0
-  while read -r line; do
-    case "$line" in ''|\#*) continue ;; esac
-    stamp=/gems/.installed/$(printf '%s' "$line" | cksum | cut -d' ' -f1)
-    [ -f "$stamp" ] && continue
-    # shellcheck disable=SC2086
-    $GI $line || return 1
-    : > "$stamp"
-  done < koh.install
-}
+mkdir -p /out
 
 for app in /apps/*/; do
   name=$(basename "$app")
   [ -f "$app/koh.gems" ] || continue
   case " ${ONLY:-$name} " in *" $name "*) ;; *) continue ;; esac
   log=/out/$name.build.log
-  if ( cd "$app" && prepare ) > "$log" 2>&1 && APPS=$name sh /koh/platform/linux/build.sh >> "$log" 2>&1; then
+  if ( cd "$app" && sh /test/prepare-app.sh ) > "$log" 2>&1 && APPS=$name sh /koh/platform/linux/build.sh >> "$log" 2>&1; then
     echo "built $name"
   else
     echo "BUILD FAILED $name"; tail -15 "$log"

@@ -7,7 +7,7 @@ test/build.sh out        # builds every app in the Ruby image, or name some afte
 test/run.sh out          # runs them, and exits non-zero on a failure
 ```
 
-On a Mac, `test/native.sh` builds and runs the same apps natively, after `platform/macos/build-ruby.sh`.
+On a Mac, `test/native.sh` builds and runs the same apps natively, after `platform/macos/build-ruby.sh` or `platform/native-layers.sh ensure`.
 
 Set `GEMS_VOLUME` to a Docker volume name to keep gems between local runs. The first build from an empty
 volume took about 2 minutes on Apple silicon, with the Ruby image already built.

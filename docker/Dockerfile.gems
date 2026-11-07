@@ -1,0 +1,17 @@
+# Installed gems on the Ruby layer, so a run doesn't compile them again. Built by docker/layers.sh.
+# Two sets, as a set of gems decides the versions an app resolves to: the pact binaries' and the
+# test apps'. Neither leaves /apps behind, where a build copies its own.
+ARG BASE
+FROM ${BASE} AS base
+COPY platform/hold-gems.sh /s/platform/hold-gems.sh
+
+FROM base AS broker
+COPY platform/linux/install-gems.sh /s/platform/linux/install-gems.sh
+RUN sh /s/platform/linux/install-gems.sh && rm -rf /s
+
+FROM base AS test
+COPY examples /s/apps
+COPY test/apps /s/apps
+COPY test/prepare-app.sh /s/prepare-app.sh
+RUN for app in /s/apps/*/; do [ ! -f "$app/koh.gems" ] || ( cd "$app" && sh /s/prepare-app.sh ) || exit 1; done \
+    && PATH=/opt/ruby/bin:$PATH sh /s/platform/hold-gems.sh /gems && rm -rf /s

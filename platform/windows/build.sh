@@ -17,7 +17,7 @@ PACK_OPTS="--skip-ext dll,exe,lib,def"
 unset GEM_HOME GEM_PATH RUBYOPT RUBYLIB
 # A runner may point these at a file only its own shell can see; this MSYS2 has its own /tmp and its own CA bundle.
 unset SSL_CERT_FILE CURL_CA_BUNDLE
-export PATH=$(cygpath -u "$M")/ruby/bin:$PATH
+export PATH=$(cygpath -u "$M")/ruby/bin:/clangarm64/bin:/usr/bin:$PATH
 set -e
 set -x
 echo 'ruby eval test:'; ruby -e 'puts :ok' || true

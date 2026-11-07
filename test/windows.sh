@@ -3,11 +3,10 @@
 # Usage: bash test/windows.sh [app...]
 set -u
 K=$(cd "$(dirname "$0")/.." && pwd)
-. "$K/platform/macos/env.sh" 2>/dev/null || true
 : "${KOH_WORK:=$HOME/koh}"
 M=$(cygpath -u "$KOH_WORK")
 OUT=$(cygpath -u "$M/out")
-export KOH_WORK="$KOH_WORK" KOH_LIBDIR="$M/static-libs" PATH="$M/ruby/bin:$PATH"
+export KOH_WORK="$KOH_WORK" KOH_LIBDIR="$M/static-libs" PATH="$M/ruby/bin:/clangarm64/bin:/usr/bin:${PATH:-}"
 ONLY="$*"; PASS=0; FAIL=0; SKIP=0; STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$OUT"

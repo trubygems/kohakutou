@@ -7,7 +7,7 @@ K=$(cd "$(dirname "$0")/.." && pwd -W)
 : "${KOH_WORK:=$HOME/koh}"
 M=$(cygpath -u "$KOH_WORK")
 OUT=$(cygpath -u "$M/out")
-export KOH_WORK="$KOH_WORK" PATH="$M/ruby/bin:$PATH"
+export KOH_WORK="$KOH_WORK" KOH_LIBDIR="$M/static-libs" PATH="$M/ruby/bin:$PATH"
 ONLY="$*"; PASS=0; FAIL=0; SKIP=0; STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$OUT"
@@ -26,8 +26,11 @@ for d in "$STAGE"/*/; do
   if [ -f "$K/test/apps/$name/koh.service" ] || [ -f "$K/test/apps/$name/koh.libs" ]; then
     SKIP=$((SKIP+1)); row "$name" skip "needs a service or library not linked on Windows"; continue
   fi
-  if ! APPS="$name" bash "$K/platform/windows/build.sh" >"$log" 2>&1; then
-    FAIL=$((FAIL+1)); row "$name" FAIL "not built, see $log"; continue
+  if ! ( cd "$d" && sh "$K/test/prepare-app-windows.sh" ) >"$log" 2>&1; then
+    FAIL=$((FAIL+1)); row "$name" FAIL "prepare failed, see $log"; tail -20 "$log"; continue
+  fi
+  if ! APPS="$name" bash "$K/platform/windows/build.sh" >>"$log" 2>&1; then
+    FAIL=$((FAIL+1)); row "$name" FAIL "not built, see $log"; tail -20 "$log"; continue
   fi
   bin="$OUT/$name.exe"
   args=()

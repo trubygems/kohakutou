@@ -19,6 +19,8 @@ volume took about 2 minutes on Apple silicon, with the Ruby image already built.
 | Examples | [`../examples`](../examples) | One kind of dependency each, compared with its `koh.expect` |
 | VFS | `apps/vfs` | 96 checks of what Ruby sees of the packed filesystem |
 | Prebuilt runtime | `inner.sh`, `run.sh` | An app's database on a runtime linked for a different app |
+| The koh binary | `tool.sh`, `run.sh` | Installing, packaging and refusing in a bare Alpine as an unprivileged user, then running what it made |
+| Database writer | `database_test.rb` | The writer against real SQLite, at each size where the file format changes |
 | TLS | `apps/tls` | Digests, ciphers, keys and TLS 1.2 and 1.3 |
 | Round trip | `../examples/pact_broker/roundtrip.sh` | Broker and client over HTTP, as in CI |
 | Pact through FFI | `../examples/pact_broker/pactffi` | A contract test through a Rust library, as in CI |

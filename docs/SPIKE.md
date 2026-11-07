@@ -230,9 +230,11 @@ pact_ffi clashes with Ruby's Onigmo, so symbol isolation isn't optional.
 that only another Kohakutou binary can read. It's on by default because the Rust verifier panics
 without one in `FROM scratch`.
 
-**Packing could become a separate step.** With a prebuilt runtime and a database, a pure-Ruby app could
-be packaged with no compiler on the user's machine. That's untested, and it needs a runtime that
-holds every extension the app wants, which conflicts with per-app linking above.
+**Packing is a separate step on Linux.** The `koh` binary is a prebuilt runtime with the packer and all of
+Ruby's stdlib in its database, 18.6 MB. `koh install` and `koh build` take a pure-Ruby app from nothing to a
+binary with no Ruby, compiler or `sqlite3` on the machine, packing from the stdlib inside it and joining the
+result to the runtime it's running as. That only works for what the runtime holds, so it refuses the rest,
+and those still link. macOS and Windows have no such tool yet.
 
 **Static musl means no glibc baseline to worry about**, unlike traveling-ruby's glibc 2.17. This has
 only been tested in containers, not across distros.
@@ -463,15 +465,17 @@ the round trips and the tests, plus about 2 minutes of MSYS2 setup on Windows.
       tag runs `.github/workflows/release-runtime.yml`, which attaches each Linux runtime with `manifest.json`
       and `SHA256SUMS`, and fails unless `main` has published that runtime. The tag can be pushed or come from
       making the release in Gitea's UI, in which case the files join that release. `rel-0.0.2` was the first,
-      from a pushed tag in 20 s (run 171), so the UI path has only run against a mock. Nothing downloads these
-      yet, as packaging still expects the image.
+      from a pushed tag in 20 s (run 171), so the UI path has only run against a mock. The `koh` binary is
+      released with them from the next tag, and carries its runtime, so nothing downloads a runtime yet.
 
 **3. Alternatives to try**
 
-- [ ] Package without a compiler by adding the db to a prebuilt runtime. Linux already appends the db, but
-      macOS links it into `__KOH,__db` and signs afterwards, so it needs a spike on rewriting the Mach-O
-      and re-signing. This only covers pure-Ruby apps and bundled extensions, as other native gems still
-      need a static link.
+- [x] Package without a compiler by adding the db to a prebuilt runtime, on Linux. `koh install` and `koh build`
+      run with no Ruby, compiler or `sqlite3` on the machine, as the database is now written in Ruby. See
+      `platform/linux/build-tool.sh` and `test/tool.sh`. This only covers pure-Ruby apps and Ruby's own
+      extensions, as other native gems still need a static link.
+- [ ] The same for macOS, which links the db into `__KOH,__db` and signs afterwards, so it needs a spike on
+      rewriting the Mach-O and re-signing. Windows has no prebuilt runtime either.
 - [ ] Use `mmap` instead of copying each file on open, then measure memory and startup.
 - [ ] Pin the Windows toolchain as macOS is pinned: a checksummed `llvm-mingw` release, with dependencies
       built from source instead of MSYS2's unpinned packages.
@@ -531,7 +535,9 @@ Decisions:
   and `cext-prebuilt` can't find its extension. So packaging has to refuse an app, or fall back to a
   link, when a gem has an extension the runtime lacks, or replaces one of Ruby's own at another version.
   `truby check` does this well, and is the model to copy. `pact_broker` would need the link, as it requires
-  a newer json than Ruby's.
+  a newer json than Ruby's. `lib/kohakutou/prebuilt.rb` is that check: a `koh.static` or `koh.libs`, or any gem
+  in the closure with an extension, a platform, an `ext` directory or a native library. `koh-pack fits` reports
+  it, the build falls back to a link, and `koh build` refuses, as it has nothing to link with.
 
 In jitea, which this spike didn't change:
 
@@ -553,8 +559,8 @@ effort, not an estimate.
       size settings.
 - [x] Merge the Linux and macOS `vfs.c` and `stub.c`. Windows wraps a different API, and keeps its own.
 - [ ] Fail clearly when a gem has no static build, naming the gem and what to do.
-- [ ] Package from a prebuilt runtime without a compiler, with the check described under Decisions. The
-      packer also needs Ruby to run, so it has to ship in the tool.
+- [x] Package from a prebuilt runtime without a compiler, with the check described under Decisions, on Linux.
+      The packer ships in the `koh` binary with the Ruby it needs, released beside the runtimes.
 
 **2. Complete the platform matrix** (medium)
 

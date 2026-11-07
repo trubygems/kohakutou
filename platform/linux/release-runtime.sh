@@ -1,7 +1,8 @@
 #!/bin/bash
-# Releases the prebuilt runtimes: the runtime layer's one file, for each Ruby series and arch.
+# Releases the runtime layer's two files, for each Ruby series and arch: the prebuilt runtime, and the koh binary made
+# from it, which packages an app with no Ruby or compiler.
 #
-# usage: release-runtime.sh collect <dir>             puts the runtimes, manifest.json and SHA256SUMS in <dir>
+# usage: release-runtime.sh collect <dir>             puts them, manifest.json and SHA256SUMS in <dir>
 #        release-runtime.sh publish <dir> <tag>       attaches what's in <dir> to the release on <tag>, made if need be
 #
 # Only a runtime published from main can be released, so collect fails rather than building one. Nothing here runs
@@ -17,7 +18,7 @@ ARCHES="amd64 arm64"
 die() { echo "$*" >&2; exit 1; }
 
 collect() {
-  local dir=$1 series version arch ref container file key entries=""
+  local dir=$1 series version arch ref container file tool key entries=""
   mkdir -p "$dir"
   while read -r series version; do
     for arch in $ARCHES; do
@@ -27,15 +28,17 @@ collect() {
         die "$ref isn't published. Only a commit whose runtime main has built can be released."
       file=koh-runtime-$version-linux-$arch
       container=$(docker create --platform "linux/$arch" "$ref" /koh-runtime)
+      tool=koh-$version-linux-$arch
       docker cp -q "$container:/koh-runtime" "$dir/$file"
+      docker cp -q "$container:/koh" "$dir/$tool"
       docker rm "$container" >/dev/null
       echo "$file: $(du -h "$dir/$file" | cut -f1), key $key"
       entries+="${entries:+,}
-    {\"file\": \"$file\", \"ruby\": \"$version\", \"series\": \"$series\", \"os\": \"linux\", \"arch\": \"$arch\", \"key\": \"$key\", \"sha256\": \"$(sha256sum "$dir/$file" | cut -d' ' -f1)\"}"
+    {\"file\": \"$file\", \"ruby\": \"$version\", \"series\": \"$series\", \"os\": \"linux\", \"arch\": \"$arch\", \"key\": \"$key\", \"sha256\": \"$(sha256sum "$dir/$file" | cut -d' ' -f1)\", \"tool\": \"$tool\", \"tool_sha256\": \"$(sha256sum "$dir/$tool" | cut -d' ' -f1)\"}"
     done
   done < <(awk '!/^#/ && NF { print $1, $2 }' platform/ruby-versions)
   printf '{\n  "commit": "%s",\n  "runtimes": [%s\n  ]\n}\n' "$(git rev-parse HEAD)" "$entries" > "$dir/manifest.json"
-  (cd "$dir" && sha256sum koh-runtime-* manifest.json > SHA256SUMS)
+  (cd "$dir" && sha256sum koh-* manifest.json > SHA256SUMS)
 }
 
 api() {  # method path [curl args], prints the response. The token goes on stdin, as arguments can be read from the process list.
@@ -52,7 +55,7 @@ publish() {
   else
     # A draft until every file is there, so nobody finds half a release.
     release=$(api POST releases -H 'Content-Type: application/json' \
-           -d "{\"tag_name\": \"$tag\", \"name\": \"$tag\", \"draft\": true, \"body\": \"Prebuilt runtimes for Linux. See manifest.json for what each one is.\"}")
+           -d "{\"tag_name\": \"$tag\", \"name\": \"$tag\", \"draft\": true, \"body\": \"Prebuilt runtimes for Linux, and the koh binary that packages an app onto one. See manifest.json for what each one is.\"}")
     created=1
   fi
   # The release's own id comes first in the response.

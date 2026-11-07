@@ -48,7 +48,7 @@ inputs() {
   case "$1" in
     deps) files docker/Dockerfile.deps ;;
     ruby) files docker/Dockerfile.ruby; grep "^$KOH_RUBY_SERIES " platform/ruby-versions ;;
-    runtime) files docker/Dockerfile.runtime bin lib runtime platform/linux/build.sh platform/hold-gems.sh ;;
+    runtime) files docker/Dockerfile.runtime bin lib runtime tool platform/linux/build.sh platform/linux/build-tool.sh platform/hold-gems.sh ;;
     gems-broker) files docker/Dockerfile.gems platform/linux/install-gems.sh platform/hold-gems.sh ;;
     gems-test)
       files docker/Dockerfile.gems test/prepare-app.sh platform/hold-gems.sh

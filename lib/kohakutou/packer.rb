@@ -5,6 +5,7 @@ require 'rubygems'
 require 'zlib'
 require_relative 'version'
 require_relative 'closure'
+require_relative 'database'
 
 module Kohakutou
   # Packs stdlib, an app's gems and the app into a SQLite database, which the runtime serves as a filesystem.
@@ -16,6 +17,9 @@ module Kohakutou
     SKIP_DIR = %r{\A(ext|ports|tmp|spec|test|patches|gumbo-parser|\.github)(/|\z)}
     TRIM_FILE = /\.(map|md|rdoc|ronn|scss|jar|java|gemspec)\z/
     LICENCE = /licen[cs]e|copying/i
+    # Where a packer running from its own binary finds what an installed Ruby keeps in RbConfig's directories.
+    SELF = '/__koh__'
+    SELF_HOSTED = File.exist?("#{SELF}/__boot.rb")
     TRIM_STD = %r{\Astdlib/(bundler(/|\.rb)|prism/translation)}
     TRIM_SPEC = %w[bundler].freeze
 
@@ -66,7 +70,7 @@ module Kohakutou
     # A skipped gem is replaced by stdlib's copy, which must still satisfy everything that depends on it.
     def check_skipped(specs)
       specs.select { |s| @skip.include?(s.full_name) }.each do |gem|
-        std = Dir["#{Gem.default_specifications_dir}/#{gem.name}-[0-9]*.gemspec"].filter_map { |f| Gem::Specification.load(f) }.first
+        std = Dir["#{default_specs}/#{gem.name}-[0-9]*.gemspec"].filter_map { |f| Gem::Specification.load(f) }.first
         raise Error, "#{gem.full_name} was skipped but stdlib has no #{gem.name}" unless std
         specs.each do |s|
           s.runtime_dependencies.select { |d| d.name == gem.name }.each do |d|
@@ -77,10 +81,14 @@ module Kohakutou
       end
     end
 
+    def default_specs
+      SELF_HOSTED ? "#{SELF}/specifications" : Gem.default_specifications_dir
+    end
+
     def add_code(kept)
       lp = ['app/lib']
-      add(RbConfig::CONFIG['rubylibdir'], 'stdlib')
-      add(RbConfig::CONFIG['archdir'], 'stdlib-arch')
+      add(SELF_HOSTED ? "#{SELF}/stdlib" : RbConfig::CONFIG['rubylibdir'], 'stdlib')
+      add(SELF_HOSTED ? "#{SELF}/stdlib-arch" : RbConfig::CONFIG['archdir'], 'stdlib-arch')
       kept.each do |s|
         add("#{@gem_home}/gems/#{s.full_name}", "gems/#{s.full_name}", SKIP_DIR)
         s.require_paths.each { |rp| lp << "gems/#{s.full_name}/#{rp}" unless rp.start_with?('/') || rp.include?('extensions') }
@@ -97,7 +105,7 @@ module Kohakutou
       dir = "#{@out}.specs"
       FileUtils.rm_rf(dir)
       FileUtils.mkdir_p(dir)
-      default = Dir["#{Gem.default_specifications_dir}/*.gemspec"].filter_map { |f| Gem::Specification.load(f) }
+      default = Dir["#{default_specs}/*.gemspec"].filter_map { |f| Gem::Specification.load(f) }
       names = kept.map(&:name)
       (kept + default.reject { |s| names.include?(s.name) }).each do |s|
         s.extensions = []
@@ -149,26 +157,15 @@ module Kohakutou
     end
 
     def write_db
-      zdir = "#{@out}.z"
-      FileUtils.rm_rf(zdir)
-      FileUtils.mkdir_p(zdir)
-      sql = +"pragma user_version = #{DB_FORMAT};\ncreate table files(path text primary key, size int, contents blob) without rowid;\nbegin;\n"
-      @files.each_with_index do |(k, f), i|
-        size = File.size(f)
-        src = f
-        if @compress && size > 0
-          z = Zlib.deflate(File.binread(f), 9)
-          if z.bytesize < size
-            src = "#{zdir}/#{i}"
-            File.binwrite(src, z)
-          end
-        end
-        sql << "insert into files values('#{k.gsub("'", "''")}', #{size}, readfile('#{src.gsub("'", "''")}'));\n"
-      end
-      sql << "commit;\nvacuum;\n"
-      File.write("#{@out}.sql", sql)
-      File.delete(@out) if File.exist?(@out)
-      system('sqlite3', @out, in: "#{@out}.sql") or raise Error, 'sqlite failed'
+      rows = @files.map { |path, file| [path, File.size(file), -> { contents(file) }] }
+      Database.write(@out, rows, user_version: DB_FORMAT)
+    end
+
+    def contents(file)
+      data = File.binread(file)
+      return data unless @compress && !data.empty?
+      z = Zlib.deflate(data, 9)
+      z.bytesize < data.bytesize ? z : data
     end
   end
 end

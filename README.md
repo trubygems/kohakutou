@@ -10,6 +10,8 @@ read-only filesystem backed by the database, so Ruby, C extensions and OpenSSL a
 see ordinary files.
 
 - `bin/koh-pack`, `lib/kohakutou/`: packs stdlib, gems and app into the database, and joins it to a runtime
+- `tool/`: the `koh` binary, which is all of that packed onto a prebuilt runtime, so a pure-Ruby app can be packaged
+  on Linux with no Ruby or compiler
 - `runtime/`: what goes in every binary. `stub.c` boots Ruby from the database, `vfs.c` holds the libc
   wrappers and the path index, and `cdl.c` answers `dlopen`
 - `platform/linux/`: compiles native gems statically and links the binary, with `-Wl,--wrap=`

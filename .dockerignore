@@ -3,6 +3,7 @@
 !bin
 !lib
 !runtime
+!tool
 !platform
 !examples
 !test/apps

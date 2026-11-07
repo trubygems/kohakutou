@@ -112,13 +112,10 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
 }
 
 # The prebuilt runtime holds every extension in Ruby and no gem's, so it's what a link would produce
-# for an app with no native code of its own.
+# for an app with no native code of its own. The packer says why not, which explains the link in the log.
 prebuilt_fits() {  # for the app at $1
   [ -f /opt/koh-runtime ] && [ "$KOH_MIN" != 1 ] && [ "$KOH_UPX" != 1 ] || return 1
-  [ ! -f $1/koh.static ] && [ ! -f $1/koh.libs ] || return 1
-  for g in $(ruby /koh/bin/koh-pack closure /gems $(cat $1/koh.gems)); do
-    [ ! -d /gems/gems/$g/ext ] || return 1
-  done
+  ruby /koh/bin/koh-pack fits --gems /gems --app $1
 }
 
 for app in /apps/*/; do

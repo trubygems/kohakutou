@@ -75,6 +75,13 @@ run_one cli-prebuilt "$K/examples/cli"
 run_one stdlib-prebuilt "$K/examples/stdlib"
 run_one json-gem-prebuilt "$K/examples/json-gem" "json 3.1's Ruby files on Ruby's json 2.18 extension"
 run_one cext-prebuilt "$K/examples/cext" "the gems' extensions aren't in the runtime"
+# Made by the koh binary, with nothing else on the machine. See tool.sh, which also checks what it refuses.
+run_one cli-tool "$K/examples/cli"
+run_one stdlib-tool "$K/examples/stdlib"
+if [ -z "$ONLY" ]; then
+  if [ -f "$OUT/database.passed" ]; then PASS=$((PASS+1)); row database ok - - - "the writer against real SQLite"
+  else FAIL=$((FAIL+1)); row database FAIL - - - "see $OUT/database.log"; fi
+fi
 # What a smaller OpenSSL could break: digests, ciphers, keys and TLS, against itself.
 expect_line() {  # <row> <wanted last line> <docker run args...>
   local name=$1 want=$2; shift 2

@@ -1,13 +1,18 @@
 # The prebuilt runtime: Ruby and its extensions linked with the VFS, with no gem's native code and
-# nothing packed. Built by docker/layers.sh. The image holds that one file, at /koh-runtime.
+# nothing packed, at /koh-runtime. And the koh binary made from it, at /koh, which packages an app
+# with no Ruby or compiler. Built by docker/layers.sh.
 ARG BASE
 FROM ${BASE} AS link
 COPY bin /koh/bin
 COPY lib /koh/lib
 COPY runtime /koh/runtime
 COPY platform/linux/build.sh /koh/platform/linux/build.sh
+COPY platform/linux/build-tool.sh /koh/platform/linux/build-tool.sh
 COPY platform/hold-gems.sh /koh/platform/hold-gems.sh
+COPY tool /koh/tool
 RUN mkdir -p /gems/gems /apps/runtime && : > /apps/runtime/koh.gems && APPS=runtime KOH_RUNTIME_ONLY=1 sh /koh/platform/linux/build.sh
+RUN PATH=/opt/ruby/bin:$PATH sh /koh/platform/linux/build-tool.sh /w/runtime.runtime /w/koh
 
 FROM scratch
 COPY --from=link /w/runtime.runtime /koh-runtime
+COPY --from=link /w/koh /koh

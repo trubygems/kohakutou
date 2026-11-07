@@ -26,3 +26,10 @@ on_hello cli cli-prebuilt
 on_hello stdlib stdlib-prebuilt
 on_hello json-gem json-gem-prebuilt
 on_hello cext cext-prebuilt
+
+# The database writer against real SQLite. run.sh reports it.
+if [ -z "${ONLY:-}" ]; then
+  mkdir -p /koh/test; cp /test/database_test.rb /koh/test/
+  ruby /koh/test/database_test.rb > /out/database.log 2>&1 && : > /out/database.passed
+fi
+true

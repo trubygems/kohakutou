@@ -1,1 +1,1 @@
--L/opt/homebrew/lib/postgresql@14 -lpq -lpgcommon_shlib -lpgport_shlib
+$KOH_LIBDIR/libpq.a

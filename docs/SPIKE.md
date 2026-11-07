@@ -418,8 +418,9 @@ In this order. The ideas under 3 and 4 haven't been measured, so each one needs 
 The db format is cheapest to change before anyone has binaries, and the VFS work below touches the
 same code.
 
-- [ ] Add a checksum of the contents to the db. The format version is already checked at startup, and
-      `test/apps/corrupt` covers a file cut short, but nothing detects bytes changed in place.
+- [x] Add a checksum of the contents to the db. Stored in SQLite's `application_id` at byte offset 68;
+      Ruby writes it on pack and both runtime and Windows stubs verify it before use. `test/apps/corrupt`
+      covers a file cut short; in-place byte changes now fail with a clear message.
 - [x] Close the VFS gaps (`seekdir`, `telldir`, `readdir_r`) on Linux and macOS, and write down what the VFS promises.
 - [ ] Run `test/` on Windows and `experiments/unseen.sh` in CI, both listed below.
 

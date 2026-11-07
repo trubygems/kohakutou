@@ -17,7 +17,7 @@ static void open_db(void){
   IMAGE_SECTION_HEADER *s=IMAGE_FIRST_SECTION(nt);
   for(int i=0;i<nt->FileHeader.NumberOfSections;i++)
     if(!memcmp(s[i].Name,".kohdb\0",8)){ data=base+s[i].VirtualAddress; n=s[i].Misc.VirtualSize; }
-  if(n<=72) die("no code db section");
+  if(n<72) die("no code db section");
   { unsigned long expected = (unsigned long)data[68] << 24 | (unsigned long)data[69] << 16 | (unsigned long)data[70] << 8 | (unsigned long)data[71];
     if(expected){
       unsigned long got = crc32(0, data, 68);

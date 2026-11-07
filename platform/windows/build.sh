@@ -20,6 +20,11 @@ unset SSL_CERT_FILE CURL_CA_BUNDLE
 export PATH=$(cygpath -u "$M")/ruby/bin:$PATH
 set -e
 RB=$M/ruby-$(ruby -e 'print RUBY_VERSION'); LIBRUBY=$(ruby -e 'print RbConfig::CONFIG["LIBRUBY_A"]')
+echo "ruby interpreter:"; command -v ruby || true; ruby -v || true
+echo "ruby dependencies:"
+cygcheck "$M/ruby/bin/ruby.exe" 2>&1 | head -40 || true
+echo "mingw bin on PATH:"
+command -v clang || true
 W=$M/w; L=$M/static-libs; mkdir -p $W $M/out
 bash $HERE/install-gems.sh
 cd $RB

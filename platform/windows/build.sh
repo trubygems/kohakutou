@@ -55,7 +55,7 @@ build_app() {
       if [ "$T" = prism ]; then echo "stdlib keeps: $g"; echo "$g" >> $W/$name.skip; continue; fi
       drop_stdlib_ext "${P:+$P/}$T"
       LIB=$(echo "${P:+$P/}$T" | tr / _)
-      ( cd $d && make -j8 ARCH_FLAG="$STATIC_DEFS" >$W/make.log 2>&1 ) || { tail -30 $W/make.log; echo "make failed: $d"; exit 1; }
+      ( cd $d && make -j"$(nproc 2>/dev/null || echo 4)" ARCH_FLAG="$STATIC_DEFS" >$W/make.log 2>&1 ) || { tail -30 $W/make.log; echo "make failed: $d"; exit 1; }
       ( cd $d && rm -f $W/gem_$LIB.a && llvm-ar rcs $W/gem_$LIB.a $(sed -n 's/^OBJS = //p' Makefile) )
       EXTA="$EXTA $W/gem_$LIB.a"
       for tok in $(sed -n 's/^LIBS = //p' $d/Makefile); do

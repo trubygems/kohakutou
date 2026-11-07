@@ -28,7 +28,7 @@ for d in "$STAGE"/*/; do
   fi
   # App gems are installed by build/install-gems.sh; koh.install is Linux-oriented and not reproducible here.
   if ! APPS="$name" bash "$K/platform/windows/build.sh" >>"$log" 2>&1; then
-    FAIL=$((FAIL+1)); row "$name" FAIL "not built, see $log"; head -5 "$log"; tail -10 "$log"; continue
+    FAIL=$((FAIL+1)); row "$name" FAIL "not built, see $log"; head -60 "$log"; echo "---tail---"; tail -10 "$log"; continue
   fi
   bin="$OUT/$name.exe"
   args=()

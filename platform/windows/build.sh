@@ -21,7 +21,8 @@ export PATH=$(cygpath -u "$M")/ruby/bin:$PATH
 set -e
 set -x
 echo 'ruby eval test:'; ruby -e 'puts :ok' || true
-RB=$(ls -d "$M"/ruby-* | head -1); LIBRUBY=$(basename "$(ls "$RB"/lib/libruby*.a | head -1)")
+RB=$(ls -d "$M"/ruby-* | head -1)
+LIBRUBY=$(ruby -r rbconfig -e 'print RbConfig::CONFIG["LIBRUBY_A"]')
 echo "ruby interpreter:"; command -v ruby || true; ruby -v || true
 echo "ruby dependencies:"
 cygcheck "$M/ruby/bin/ruby.exe" 2>&1 | head -40 || true
@@ -30,7 +31,7 @@ command -v clang || true
 W=$M/w; L=$M/static-libs; mkdir -p $W $M/out
 bash $HERE/install-gems.sh
 cd $RB
-ARCH=$(ruby -e 'print RbConfig::CONFIG["arch"]')
+ARCH=$(ruby -r rbconfig -e 'print RbConfig::CONFIG["arch"]')
 INC="-I$RB -I$RB/include -I$RB/.ext/include/$ARCH -I$W"  # not include/ruby: its io.h would shadow the CRT's
 WRAPS=""
 for f in CreateFileW CloseHandle GetFileType GetFileInformationByHandle GetFileInformationByHandleEx GetFinalPathNameByHandleW \

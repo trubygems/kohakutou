@@ -20,6 +20,20 @@ package() {  # <app>
 }
 package cli
 package stdlib
+package bundled
+
+# With no flags, from inside the app, as someone would run it. Building again mustn't pack the first binary.
+cp -R "$APPS/bundled" bundled-here
+(
+  cd bundled-here
+  koh install
+  koh build
+  [ -x hello-bundled ] || fail "build didn't name the binary from koh.yml"
+  set -- $(ls -l hello-bundled); first=$5
+  koh build
+  set -- $(ls -l hello-bundled); [ "$5" = "$first" ] || fail "the second build grew from $first to $5"
+  [ "$(./hello-bundled)" = "$(cat koh.expect)" ] || fail "hello-bundled gave the wrong output"
+)
 
 refuses() {  # <text it has to say> <command...>
   want=$1; shift
@@ -43,4 +57,10 @@ echo 'puts 1' > native-app/main.rb
 refuses 'fake-1.0 has a native extension' koh build --gems native --app native-app --out out/native
 refuses 'fake-1.0 has a native extension' koh fits --gems native --app native-app
 if [ -e out/native ] || [ -e out/ffi ]; then fail "a refused build left a binary"; fi
+
+mkdir -p empty-gems unknown-key
+refuses "isn't installed" koh fits --gems empty-gems --app "$APPS/bundled"
+echo 'targets: [linux]' > unknown-key/koh.yml
+refuses 'unknown key targets' koh fits --app unknown-key
+refuses 'has nothing to run' koh build --gems empty-gems --app empty-gems --out out/nothing
 echo "tool checks passed"

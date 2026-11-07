@@ -1,0 +1,6 @@
+#!/usr/bin/env ruby
+# The same file runs from the repository, from the gem, and as the main.rb of the koh binary: see platform/build-tool.sh.
+# Only the repository needs this line, and it finds nothing elsewhere.
+$LOAD_PATH.unshift File.expand_path('../lib', __dir__)
+require 'kohakutou/cli'
+Kohakutou::CLI.run(ARGV)

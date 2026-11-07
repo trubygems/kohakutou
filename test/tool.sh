@@ -16,7 +16,7 @@ T=$(mktemp -d); trap 'rm -rf "$T"; docker rm -f "$C" ${R:+"$R"} >/dev/null 2>&1 
 R=$(docker create --platform "$PLATFORM" "$KOH_IMAGE_RUNTIME" /koh)
 docker cp -q "$R:/koh" "$T/koh"
 mkdir -p "$T/apps"
-for app in cli stdlib sinatra ffi; do cp -R "$K/examples/$app" "$T/apps/$app"; done
+for app in cli stdlib bundled sinatra ffi; do cp -R "$K/examples/$app" "$T/apps/$app"; done
 docker rm -f "$C" >/dev/null 2>&1 || true
 docker create --platform "$PLATFORM" --name "$C" --user 65534:65534 -e HOME=/tmp -w /tmp alpine:3.22 sh /tool-inner.sh >/dev/null
 docker cp -q "$T/koh" "$C:/usr/local/bin/koh"

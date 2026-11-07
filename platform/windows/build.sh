@@ -5,7 +5,7 @@
 # What differs from ../linux/build.sh:
 # - The wrapped functions are kernel32 imports rather than libc, see vfs.c.
 # - The database goes in a PE section, as data after the image can't be signed cleanly.
-HERE=$(cd "$(dirname "$0")" && pwd -W); K=$(cd "$HERE/../.." && pwd -W); A=$K/examples/pact_broker; PACK="ruby $K/bin/koh-pack"
+HERE=$(cd "$(dirname "$0")" && pwd -W); K=$(cd "$HERE/../.." && pwd -W); A=$K/examples/pact_broker; PACK="ruby $K/exe/koh"
 M=$(cygpath -m "${KOH_WORK:-$HOME/koh}")
 PACK_OPTS="--skip-ext dll,exe,lib,def"
 [ "${KOH_TRIM-1}" != 1 ] || PACK_OPTS="$PACK_OPTS --trim"

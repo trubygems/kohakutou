@@ -22,6 +22,7 @@ volume took about 2 minutes on Apple silicon, with the Ruby image already built.
 | The koh binary | `tool.sh`, `run.sh`, `native.sh` | Installing, packaging and refusing with no Ruby or compiler, then running what it made. On Linux in a bare Alpine as an unprivileged user, on macOS under `env -i` |
 | Database writer | `database_test.rb` | The writer against real SQLite, at each size where the file format changes |
 | Mach-O rewriter | `macho_test.rb` | Replacing the database in a made-up binary and signing it, and refusing what it doesn't know |
+| App reading | `app_test.rb` | What `Gemfile.lock`, `koh.gems`, `koh.install` and `koh.yml` come to, and refusing what's wrong in them |
 | TLS | `apps/tls` | Digests, ciphers, keys and TLS 1.2 and 1.3 |
 | Round trip | `../examples/pact_broker/roundtrip.sh` | Broker and client over HTTP, as in CI |
 | Pact through FFI | `../examples/pact_broker/pactffi` | A contract test through a Rust library, as in CI |
@@ -43,6 +44,9 @@ An app is a directory with `main.rb`, `koh.gems`, and either `koh.expect` or `ko
 | `koh.dbsql` | SQL run on the database after packing, to test a damaged or mismatched one |
 | `koh.refuses` | In place of `koh.expect`: text it must print as it refuses to start, exiting 70 |
 | `koh.selfruby` | Lets the binary act as Ruby when it runs itself, see `apps/selfruby` |
+
+`build.sh` and `native.sh` link only apps with a `koh.gems`. `examples/bundled` has a `Gemfile.lock` and `koh.yml`
+instead, so it goes only through the `koh` binary, in `tool-inner.sh`, with its `koh.expect` checked as usual.
 
 All apps share one gem directory, and the closure takes the newest version of each gem. So keep versions
 the same across apps, or a version an app didn't ask for could be linked.

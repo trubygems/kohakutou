@@ -1,0 +1,15 @@
+#!/usr/bin/env ruby
+# Run through koh.yml's bin rather than main.rb, with gems from Gemfile.lock.
+require 'thor'
+require 'thor/version'
+require 'greeting'
+
+puts Greeting.to('bundled')
+puts "thor #{Thor::VERSION}"
+puts "run as #{File.basename($0)}"
+begin
+  require 'rainbow'
+  puts 'rainbow was packed'
+rescue LoadError
+  puts 'rainbow left out'
+end

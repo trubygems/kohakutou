@@ -4,7 +4,6 @@ require 'fileutils'
 require 'rubygems'
 require 'zlib'
 require_relative 'version'
-require_relative 'closure'
 require_relative 'database'
 
 module Kohakutou
@@ -22,7 +21,11 @@ module Kohakutou
     SELF_HOSTED = File.exist?("#{SELF}/__boot.rb")
     TRIM_STD = %r{\Astdlib/(bundler(/|\.rb)|prism/translation)}
     TRIM_SPEC = %w[bundler].freeze
+    # What koh and its neighbours keep in an app's directory, none of which the app runs.
+    SKIP_APP_DIR = %r{\A(\.koh|\.git|\.bundle)(/|\z)}
 
+    # app::       the App to pack.
+    # leave_out:: more files of the app's not to pack, as a binary built into its own directory.
     # skip_file:: gems whose stdlib copy stays, one a line. A build writes it when a gem's extension can't be linked.
     # skip_ext::  more file extensions to leave out, as a platform's native libraries differ.
     # trim::      leave out docs, source maps and other files gems don't run.
@@ -30,8 +33,8 @@ module Kohakutou
     # ca_file::   a CA bundle to pack, for a machine without one.
     # debug::     make the binary run the Ruby in KOH_DEBUG_EVAL and exit, for experiments. Never on by
     #             default: a shipped binary shouldn't run code from its environment.
-    def initialize(out:, gem_home:, app:, skip_file: nil, skip_ext: [], trim: false, compress: false, ca_file: nil, debug: false, runtime: RUNTIME)
-      @out, @gem_home, @app = out, gem_home, app
+    def initialize(out:, gem_home:, app:, leave_out: [], skip_file: nil, skip_ext: [], trim: false, compress: false, ca_file: nil, debug: false, runtime: RUNTIME)
+      @out, @gem_home, @app, @leave_out = out, gem_home, app, leave_out
       @skip = skip_file && File.exist?(skip_file) ? File.readlines(skip_file, chomp: true) : []
       @skip_file = /\.(#{(SKIP_EXT + skip_ext).join('|')})\z/
       @trim, @compress, @ca_file, @debug, @runtime = trim, compress, ca_file, debug, runtime
@@ -39,19 +42,19 @@ module Kohakutou
     end
 
     def pack
-      roots = File.read("#{@app}/koh.gems").split
-      full_names = Closure.of(@gem_home, roots)
+      full_names = @app.gem_names(@gem_home)
       specs = full_names.map { |full| Gem::Specification.load("#{@gem_home}/specifications/#{full}.gemspec") or raise Error, "no spec: #{full}" }
       check_skipped(specs)
       kept = specs.reject { |s| @skip.include?(s.full_name) }
       load_path = add_code(kept)
+      add_entry
       add_specs(kept)
       add_runtime(load_path)
-      add_self_ruby if File.exist?("#{@app}/koh.selfruby")
+      add_self_ruby if File.exist?("#{@app.dir}/koh.selfruby")
       add_ca if @ca_file
       trim if @trim
       write_db
-      puts "packed #{File.basename(@app)}: #{@files.size} files, #{full_names.size} gems, load path #{load_path.size}"
+      puts "packed #{@app.name}: #{@files.size} files, #{full_names.size} gems, load path #{load_path.size}"
     end
 
     private
@@ -94,8 +97,18 @@ module Kohakutou
         s.require_paths.each { |rp| lp << "gems/#{s.full_name}/#{rp}" unless rp.start_with?('/') || rp.include?('extensions') }
       end
       lp.push('stdlib', 'stdlib-arch', 'koh-lib')  # gems first, so a gem replaces its stdlib version
-      add(@app, 'app')
+      add(@app.dir, 'app', SKIP_APP_DIR)
+      @files.reject! { |path, file| path.start_with?('app/') && @leave_out.include?(File.expand_path(file)) }
       lp.uniq
+    end
+
+    # The runtime starts app/main.rb, so a bin gets one that runs it as if it had been run itself.
+    def add_entry
+      return unless @app.bin
+      @files["app/#{@app.bin}"] or raise Error, "#{App::CONFIG} says bin is #{@app.bin}, which isn't in #{@app.dir}"
+      main = "#{@out}.main"
+      File.write(main, "$0 = #{"#{SELF}/app/#{@app.bin}".dump}\nload $0\n")
+      @files['app/main.rb'] = main
     end
 
     # RubyGems loads on the first use of Gem, and from then on Kernel#gem is real, so it needs specs to
@@ -141,7 +154,7 @@ module Kohakutou
         end
       RUBY
       @files['stdlib-arch/rbconfig.rb'] = patched
-      @files['__self_ruby'] = "#{@app}/koh.selfruby"
+      @files['__self_ruby'] = "#{@app.dir}/koh.selfruby"
     end
 
     def add_ca

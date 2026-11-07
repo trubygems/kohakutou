@@ -77,7 +77,7 @@ inputs() {
     *-gems)
       files $D/install-gems.sh platform/hold-gems.sh ;;
     macos-runtime)
-      files bin lib runtime tool platform/macos/build.sh platform/macos/build-runtime.sh platform/build-tool.sh ;;
+      files exe lib runtime platform/macos/build.sh platform/macos/build-runtime.sh platform/build-tool.sh ;;
   esac
 }
 

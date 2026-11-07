@@ -1,0 +1,4 @@
+name: hello-bundled
+bin: exe/hello
+exclude:
+  - rainbow

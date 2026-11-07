@@ -14,9 +14,8 @@ SKIP=""
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/app/runtime" "$W/gems"
-cp "$ROOT/tool/main.rb" "$W/app/main.rb"
-: > "$W/app/koh.gems"
+cp "$ROOT/exe/koh" "$W/app/main.rb"
 cp -R "$ROOT/lib" "$W/app/lib"
 cp "$ROOT/runtime/boot.rb" "$ROOT/runtime/rubygems_hook.rb" "$W/app/runtime/"
-ruby "$ROOT/bin/koh-pack" pack --gems "$W/gems" --app "$W/app" --out "$W/db" --compress --ca-file /etc/ssl/cert.pem $SKIP
-ruby "$ROOT/bin/koh-pack" join "$1" "$W/db" "$2"
+ruby "$ROOT/exe/koh" pack --gems "$W/gems" --app "$W/app" --out "$W/db" --compress --ca-file /etc/ssl/cert.pem $SKIP
+ruby "$ROOT/exe/koh" join "$1" "$W/db" "$2"

@@ -91,6 +91,7 @@ fi
 
 if wanted macho; then
   if ruby "$K/test/macho_test.rb" > "$LOGS/macho.log" 2>&1; then pass macho; else fail macho "see $LOGS/macho.log"; fi
+  if ruby "$K/test/app_test.rb" > "$LOGS/app.log" 2>&1; then pass app; else fail app "see $LOGS/app.log"; fi
 fi
 
 # What koh made has to be valid to Apple's tools, though it used none of them, and to run.
@@ -114,11 +115,12 @@ if wanted koh; then
     if [ "$rc" = 70 ] && grep -q 'unreadable' "$RUN/err"; then pass runtime; else fail runtime "exit $rc: $(head -1 "$RUN/err" | cut -c1-80)"; fi
     T=$RUN/tool; mkdir -p "$T/bin" "$T/apps"
     cp "$OUT/koh" "$T/bin/koh"
-    for app in cli stdlib sinatra ffi; do cp -R "$K/examples/$app" "$T/apps/$app"; done
+    for app in cli stdlib bundled sinatra ffi; do cp -R "$K/examples/$app" "$T/apps/$app"; done
     if ( cd "$T" && perl -e 'alarm 300; exec @ARGV' env -i PATH="$T/bin:/bin" HOME="$T" TMPDIR="$T" KOH_TOOL_APPS="$T/apps" sh "$K/test/tool-inner.sh" ) > "$LOGS/koh.log" 2>&1; then
       pass koh
       check_tool_binary "$T/out/cli-tool" cli
       check_tool_binary "$T/out/stdlib-tool" stdlib
+      check_tool_binary "$T/out/bundled-tool" bundled
     else
       fail koh "see $LOGS/koh.log"; tail -5 "$LOGS/koh.log" | cut -c1-200
     fi

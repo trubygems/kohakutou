@@ -48,7 +48,7 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
   : > /w/$1.skip
   cp ext/extinit.c /w/extinit.c
   ALLA=$(find ext -name '*.a' | sort | tr '\n' ' ')
-  for g in $(ruby /koh/bin/koh-pack closure /gems $(cat $2/koh.gems)); do
+  for g in $(ruby /koh/exe/koh closure /gems $(cat $2/koh.gems)); do
     [ -d /gems/gems/$g/ext ] || continue
     for conf in $(find /gems/gems/$g/ext -name extconf.rb | grep -vE '/ext/.*/(ports|tmp)/'); do
       d=$(dirname $conf)
@@ -90,7 +90,7 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
   gcc -O2 $INC -c /koh/runtime/stub.c -o /w/stub.o
   DLOBJ=""; DLWRAP=""; DLLIBS=""
   if [ -f $2/koh.static ]; then
-    ruby /koh/bin/koh-pack dltable /w/$1.dltable.c ${KOH_LIBDIR:-/gems/static-libs} nm < $2/koh.static
+    ruby /koh/exe/koh dltable /w/$1.dltable.c ${KOH_LIBDIR:-/gems/static-libs} nm < $2/koh.static
     gcc -O2 -Wall -c /koh/runtime/cdl.c -o /w/cdl.o
     gcc -O2 -w -c /w/$1.dltable.c -o /w/$1.dltable.o
     DLOBJ="/w/cdl.o /w/$1.dltable.o"; DLWRAP=",--wrap=dlopen,--wrap=dlsym,--wrap=dlerror,--wrap=dlclose"
@@ -115,7 +115,7 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
 # for an app with no native code of its own. The packer says why not, which explains the link in the log.
 prebuilt_fits() {  # for the app at $1
   [ -f /opt/koh-runtime ] && [ "$KOH_MIN" != 1 ] && [ "$KOH_UPX" != 1 ] || return 1
-  ruby /koh/bin/koh-pack fits --gems /gems --app $1
+  ruby /koh/exe/koh fits --gems /gems --app $1
 }
 
 for app in /apps/*/; do
@@ -131,8 +131,8 @@ for app in /apps/*/; do
   fi
   # The runtime layer stops here: it packs nothing.
   [ "$KOH_RUNTIME_ONLY" != 1 ] || continue
-  ruby /koh/bin/koh-pack pack --gems /gems --app ${app%/} --out /w/$name.db --skip-file /w/$name.skip $PACK_OPTS
+  ruby /koh/exe/koh pack --gems /gems --app ${app%/} --out /w/$name.db --skip-file /w/$name.skip $PACK_OPTS
   [ ! -f $app/koh.dbsql ] || sqlite3 /w/$name.db < $app/koh.dbsql  # a test changing what's packed
-  ruby /koh/bin/koh-pack join /w/$name.runtime /w/$name.db /out/$name
+  ruby /koh/exe/koh join /w/$name.runtime /w/$name.db /out/$name
 done
 [ "$KOH_RUNTIME_ONLY" = 1 ] || ls -la /w/*.runtime /w/*.db /out

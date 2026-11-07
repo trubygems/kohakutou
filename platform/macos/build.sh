@@ -16,7 +16,7 @@
 #
 # KOH_RUNTIME_ONLY=1 links a section of zeros instead of a packed app, for lib/kohakutou/macho.rb to replace. See
 # build-runtime.sh.
-K=$(cd "$(dirname "$0")/../.." && pwd); A=${KOH_APPS:-$K/examples/pact_broker}; PACK="ruby $K/bin/koh-pack"
+K=$(cd "$(dirname "$0")/../.." && pwd); A=${KOH_APPS:-$K/examples/pact_broker}; PACK="ruby $K/exe/koh"
 . "$K/platform/macos/env.sh"; D=$M/deps; RB=$M/ruby-$V
 PACK_OPTS="--skip-ext bundle,dylib"
 [ "${KOH_TRIM-1}" != 1 ] || PACK_OPTS="$PACK_OPTS --trim"

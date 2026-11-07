@@ -59,7 +59,7 @@ run_one() {
 }
 
 for d in "$K"/examples/*/ "$K"/test/apps/*/; do
-  [ -f "$d/koh.expect" ] && run_one "$(basename "$d")" "${d%/}"
+  [ -f "$d/koh.expect" ] && [ -f "$d/koh.gems" ] && run_one "$(basename "$d")" "${d%/}"
 done
 for d in "$K"/test/apps/*/; do
   [ -f "$d/koh.refuses" ] || continue
@@ -78,11 +78,14 @@ run_one cext-prebuilt "$K/examples/cext" "the gems' extensions aren't in the run
 # Made by the koh binary, with nothing else on the machine. See tool.sh, which also checks what it refuses.
 run_one cli-tool "$K/examples/cli"
 run_one stdlib-tool "$K/examples/stdlib"
+run_one bundled-tool "$K/examples/bundled"
 if [ -z "$ONLY" ]; then
   if [ -f "$OUT/database.passed" ]; then PASS=$((PASS+1)); row database ok - - - "the writer against real SQLite"
   else FAIL=$((FAIL+1)); row database FAIL - - - "see $OUT/database.log"; fi
   if [ -f "$OUT/macho.passed" ]; then PASS=$((PASS+1)); row macho ok - - - "the Mach-O rewriter on a made-up binary"
   else FAIL=$((FAIL+1)); row macho FAIL - - - "see $OUT/macho.log"; fi
+  if [ -f "$OUT/app.passed" ]; then PASS=$((PASS+1)); row app ok - - - "reading Gemfile.lock and koh.yml"
+  else FAIL=$((FAIL+1)); row app FAIL - - - "see $OUT/app.log"; fi
 fi
 # What a smaller OpenSSL could break: digests, ciphers, keys and TLS, against itself.
 expect_line() {  # <row> <wanted last line> <docker run args...>

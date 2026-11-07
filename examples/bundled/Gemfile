@@ -1,0 +1,7 @@
+source 'https://rubygems.org'
+
+gem 'thor', '1.5.0'
+
+group :development do
+  gem 'rainbow'  # left out by koh.yml, as a Gemfile.lock doesn't say which group a gem is in
+end

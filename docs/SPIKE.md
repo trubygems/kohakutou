@@ -27,7 +27,7 @@ a new project of about 2,200 lines that keeps the idea and none of the code.
 
 | Path | Purpose |
 |---|---|
-| `bin/`, `lib/kohakutou/` | The packer and dlopen table generator, behind the `koh-pack` command |
+| `exe/`, `lib/kohakutou/` | The packer and dlopen table generator, behind the `koh` command |
 | `runtime/` | VFS, stub, dlopen table and boot script. Linux and macOS share the C, Windows the rest |
 | `platform/linux/` | Linux build |
 | `platform/macos/` | Native macOS build |
@@ -581,7 +581,7 @@ Decisions:
   link, when a gem has an extension the runtime lacks, or replaces one of Ruby's own at another version.
   `truby check` does this well, and is the model to copy. `pact_broker` would need the link, as it requires
   a newer json than Ruby's. `lib/kohakutou/prebuilt.rb` is that check: a `koh.static` or `koh.libs`, or any gem
-  in the closure with an extension, a platform, an `ext` directory or a native library. `koh-pack fits` reports
+  in the closure with an extension, a platform, an `ext` directory or a native library. `koh fits` reports
   it, the build falls back to a link, and `koh build` refuses, as it has nothing to link with.
 
 In jitea, which this spike didn't change:
@@ -598,10 +598,14 @@ effort, not an estimate.
 
 **1. Make it a tool** (medium)
 
-- [ ] Turn the scripts into the `kohakutou` gem and CLI, using one build path per platform.
-- [ ] Resolve gems from `Gemfile.lock`, replacing `koh.gems`.
-- [ ] Add a config file like `truby.yml`: name, bin, targets, Ruby, excluded gems, prune rules and
-      size settings.
+- [x] Turn the scripts into the `kohakutou` gem and `koh` CLI. It builds with `gem build` and isn't published yet.
+- [ ] Use one build path per platform. An app with a native gem still goes through `platform/`, not `koh`.
+- [x] Resolve gems from `Gemfile.lock`, for apps packaged by `koh`.
+- [ ] Replace `koh.gems` everywhere. `platform/` and the test apps still read it, as they install each gem with its own
+      build arguments. Gems from git or a path are refused, sources needing a password aren't handled, and `CHECKSUMS`
+      aren't verified.
+- [x] Add a config file, `koh.yml`: name, bin, Ruby, excluded gems, trim and compress.
+- [ ] Add to it targets, prune rules and further size settings, which it refuses by name until then.
 - [x] Merge the Linux and macOS `vfs.c` and `stub.c`. Windows wraps a different API, and keeps its own.
 - [ ] Fail clearly when a gem has no static build, naming the gem and what to do.
 - [x] Package from a prebuilt runtime without a compiler, with the check described under Decisions, on Linux.

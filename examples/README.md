@@ -8,6 +8,7 @@ Each one packages a small app around one kind of dependency, and is tested as it
 | [`hello`](hello) | No gems | Ruby's own | 16.9 MiB | 8.3 MiB |
 | [`stdlib`](stdlib) | OpenSSL, zlib, YAML, sockets, date and others from Ruby | Ruby's own | 16.9 MiB | 8.3 MiB |
 | [`cli`](cli) | A command line app with Thor | None added | 17.0 MiB | 8.3 MiB |
+| [`bundled`](bundled) | Gems from a `Gemfile.lock` and a `koh.yml`, packaged by the `koh` binary | None added | 17.0 MiB | 8.3 MiB |
 | [`cext`](cext) | bcrypt, msgpack, bigdecimal | The gems' C extensions | 17.2 MiB | 8.4 MiB |
 | [`json-gem`](json-gem) | A gem replacing Ruby's own copy of an extension | json 3.1 | 16.9 MiB | 8.3 MiB |
 | [`sqlite`](sqlite) | sqlite3, on a real database file | Shared with the VFS | 17.0 MiB | 8.3 MiB |
@@ -31,3 +32,5 @@ To build one:
 test/build.sh out sinatra
 test/run.sh out sinatra
 ```
+
+`bundled` only goes through the `koh` binary, so `test/tool.sh out` builds it, and a full `test/build.sh out` runs that too.

@@ -1,1 +1,1 @@
--lpgcommon_shlib -lpgport_shlib
+$(case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*) echo "-lpq -lpgport -lpgcommon -lintl" ;; *) echo "-lpgcommon_shlib -lpgport_shlib" ;; esac)

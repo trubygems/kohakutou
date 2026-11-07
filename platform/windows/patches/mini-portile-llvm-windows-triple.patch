@@ -1,0 +1,26 @@
+--- a/lib/mini_portile2/mini_portile.rb
++++ b/lib/mini_portile2/mini_portile.rb
+@@ -534,7 +534,7 @@ def detect_host
+       output = `#{gcc_cmd} -v 2>&1`
+       if m = output.match(/^Target\: (.*)$/)
+-        @detect_host = m[1]
++        @detect_host = normalize_host(m[1])
+       else
+         @detect_host = nil
+       end
+ 
+@@ -545,6 +545,14 @@ def detect_host
+     end
+   end
+ 
++  # clang-based mingw toolchains (e.g. llvm-mingw, MSYS2 clang64/clangarm64) report their target
++  # using LLVM's canonical triple, e.g. "aarch64-w64-windows-gnu". GNU config.sub does not accept
++  # "windows-gnu", so autoconf-based projects fail to configure with it. Translate it to the
++  # equivalent GNU triple, e.g. "aarch64-w64-mingw32".
++  def normalize_host(host)
++    host.sub(/\A([^-]+)(?:-[^-]+)?-windows-gnu\z/, '\1-w64-mingw32')
++  end
++
+   TAR_EXECUTABLES = %w[gtar bsdtar tar basic-bsdtar]
+   def tar_exe
+     @@tar_exe ||= begin

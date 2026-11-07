@@ -26,7 +26,7 @@ def check(name, rows, version: 1)
     want = rows.sort_by { |p, _| p.b }.map { |p, c| "#{p.unpack1('H*').upcase}|#{c.bytesize}|#{c.unpack1('H*').upcase}" }
     bad << 'rows' unless got == want
     rows.first(3).each do |p, c|
-      bad << "lookup of #{p}" unless sql(db, "select hex(contents) from files where path='#{p.gsub("'", "''")}'") == c.unpack1('H*').upcase
+      bad << "lookup of #{p}" unless sql(db, "select hex(contents) from files where hex(path)='#{p.unpack1('H*').upcase}'") == c.unpack1('H*').upcase
     end
     # What the runtime asks when it lists a directory, so it needs the index's order to work.
     bad << 'range' unless rows.empty? || sql(db, "select count(*) from files where path>='' and path<x'ff'") == rows.size.to_s

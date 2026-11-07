@@ -3,7 +3,7 @@
 # inputs. These can't run in a container, so where docker/layers.sh has images this has tarballs:
 #
 #   macOS:    deps -> ruby -> gems -> runtime
-#   Windows:          ruby -> gems      MSYS2 provides what deps builds, and its packages are in the key instead
+#   Windows:          ruby -> gems -> runtime      MSYS2 provides what deps builds, and its packages are in the key instead
 #
 # usage: native-layers.sh key <layer>       prints the layer's key
 #        native-layers.sh ensure [layer]    gets that layer and those below it, default gems
@@ -13,8 +13,8 @@
 # below. It includes $KOH_WORK, because Ruby's prefix and the gems' Makefiles hold that path, so CI uses a fixed one.
 # Reading needs no credentials, and if the registry can't be reached the layer is built here.
 #
-# runtime is $KOH_WORK/out/runtime and out/koh, as platform/macos/build-runtime.sh makes them. Windows has none yet, so
-# gems is its top layer, and each app still links. The tests' gems stay out: they take a minute, and would need their
+# runtime is $KOH_WORK/out/runtime and out/koh, as platform/macos/build-runtime.sh makes them, with .exe on Windows.
+# The tests' gems stay out: they take a minute, and would need their
 # own key.
 #
 # Env:
@@ -27,6 +27,7 @@
 #   KOH_LAYER_REBUILD   1 to build every layer from clean and ignore what's published, which finds an input missing from
 #                       a key, and whatever moved since: gems' dependencies aren't pinned. Nothing is uploaded.
 set -euo pipefail
+E=""  # what a binary ends in: .exe on Windows
 cd "$(dirname "$0")/.."
 
 PUBLISH=${KOH_LAYER_PUBLISH:-}; REBUILD=${KOH_LAYER_REBUILD:-}
@@ -36,7 +37,7 @@ OWNER=${GITHUB_REPOSITORY_OWNER:-you54f}
 die() { echo "$*" >&2; exit 1; }
 
 if [ -n "${MSYSTEM:-}" ]; then
-  OS=windows; PLATFORM=windows-arm64; LAYERS="ruby gems"
+  OS=windows; PLATFORM=windows-arm64; LAYERS="ruby gems runtime"; E=.exe
   export KOH_RUBY_SERIES=${KOH_RUBY_SERIES:-4.0}
   V=$(awk -v s="$KOH_RUBY_SERIES" '$1 == s { print $2 }' platform/ruby-versions)
   [ -n "$V" ] || die "KOH_RUBY_SERIES=$KOH_RUBY_SERIES isn't in platform/ruby-versions"
@@ -78,6 +79,8 @@ inputs() {
       files $D/install-gems.sh platform/hold-gems.sh ;;
     macos-runtime)
       files exe lib runtime platform/macos/build.sh platform/macos/build-runtime.sh platform/build-tool.sh ;;
+    windows-runtime)
+      files exe lib runtime platform/windows/build.sh platform/windows/build-runtime.sh platform/windows/stub.c platform/windows/vfs.c platform/build-tool.sh ;;
   esac
 }
 
@@ -94,7 +97,7 @@ clear_layer() {
     deps) rm -rf "$M/deps" "$M/deps-src" ;;
     ruby) rm -rf "$M/ruby" "$M/ruby-$V" ;;
     gems) rm -rf "$M/gems" "$M/static-libs" ;;
-    runtime) rm -f "$M/out/runtime" "$M/out/koh" ;;
+    runtime) rm -f "$M/out/runtime$E" "$M/out/koh$E" ;;
   esac
 }
 
@@ -108,6 +111,7 @@ build_layer() {
     macos-gems) sh platform/macos/install-gems.sh ;;
     windows-gems) bash platform/windows/install-gems.sh ;;
     macos-runtime) sh platform/macos/build-runtime.sh ;;
+    windows-runtime) bash platform/windows/build-runtime.sh ;;
   esac
 }
 
@@ -119,7 +123,7 @@ pack_layer() {
     ruby) tar -czf "$2" -C "$M" --exclude "ruby-$V/test" --exclude "ruby-$V/spec" --exclude "ruby-$V/benchmark" \
             --exclude "ruby-$V/doc" --exclude "ruby-$V/sample" --exclude '*.log' ruby "ruby-$V" ;;
     gems) tar -czf "$2" -C "$M" gems static-libs ;;
-    runtime) tar -czf "$2" -C "$M" out/runtime out/koh ;;
+    runtime) tar -czf "$2" -C "$M" "out/runtime$E" "out/koh$E" ;;
   esac
 }
 

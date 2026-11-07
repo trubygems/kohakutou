@@ -426,7 +426,7 @@ The limits:
   force a link.
 - A gems image holds whatever versions resolved when it was built, so a new release of an unpinned
   transitive dependency doesn't reach a build until the key changes or the weekly rebuild runs.
-- Nothing prunes old tags from the registry or old images from the daemon yet.
+- `platform/prune-layers.rb` prunes the registry by hand. Nothing prunes old images from the daemon yet.
 
 macOS and Windows can't run in containers, so `platform/native-layers.sh` keeps the same scheme with
 tarballs in Gitea's generic package registry, each with a `.sha256` that says it's complete. macOS has
@@ -492,11 +492,11 @@ the round trips and the tests, plus about 2 minutes of MSYS2 setup on Windows.
       failure. This doesn't compare the result with the published layers, so an input missing from a key can
       still go unnoticed.
 - [x] Publish from `main` only, so a pull request can't change what later runs pull.
-- [ ] Prune old tags and package versions from the registry, and old images from the daemon. Not started. The
-      suggested rule is to keep the newest 2 versions of each layer, per Ruby series and platform, in both
-      `kohakutou-build` and `kohakutou-layers`. It should be a dry run unless told to delete, as deleting is
-      permanent, and it needs `PACKAGES_TOKEN` to list packages. Gitea's age-based cleanup rules don't fit, as
-      a layer that hasn't changed in a while is old but still current.
+- [x] Prune old tags and package versions from the registry. `platform/prune-layers.rb` keeps the newest 2 of each
+      layer per Ruby series and platform, in `kohakutou-build` and `kohakutou-layers`, and only lists them without
+      `--delete`. It is run by hand with a `PACKAGES_TOKEN`, as Gitea age rules would take a current layer that has not
+      changed in a while. It has only run against a made-up server so far.
+- [ ] Prune old images from the daemon on the runners.
 - [x] Release the runtime layer as the prebuilt runtime, as it's the same artifact (stage 4 below). A `rel-*`
       tag runs `.github/workflows/release-runtime.yml`, which attaches each Linux and macOS runtime with
       `manifest.json` and `SHA256SUMS`, and fails unless `main` has published that runtime. The tag can be pushed
@@ -520,7 +520,8 @@ the round trips and the tests, plus about 2 minutes of MSYS2 setup on Windows.
       `xattr -d com.apple.quarantine` is the way round that until the binary is notarized.
 - [ ] Run the macOS runtime and `koh` on the oldest macOS we claim, using the homelab runners once they're added.
       Everything so far ran on one arm64 Mac, so native x86-64 hasn't run either.
-- [ ] A prebuilt runtime for Windows.
+- [x] A prebuilt runtime for Windows. `lib/kohakutou/pe.rb` adds the database as the last PE section with no linker,
+      the stub finds it from its own headers, and every Windows binary is now made this way. Only arm64 so far.
 - [ ] Use `mmap` instead of copying each file on open, then measure memory and startup.
 - [ ] Pin the Windows toolchain as macOS is pinned: a checksummed `llvm-mingw` release, with dependencies
       built from source instead of MSYS2's unpinned packages.

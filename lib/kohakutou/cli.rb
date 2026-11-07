@@ -75,7 +75,7 @@ module Kohakutou
       own_ca = "#{Packer::SELF}/__cacert.pem"
       defaults[:ca_file] = own_ca if File.exist?(own_ca)
       o = options(argv, 'build [options]', defaults, packing: true)
-      out = o[:out] || o[:app].name
+      out = o[:out] || "#{o[:app].name}#{'.exe' if PE.pe?(::KOH_EXE)}"
       raise Error, "#{out} is a directory, so say where to write with --out" if File.directory?(out)
       raise Error, "#{o[:app].dir} has nothing to run: no #{o[:app].bin || "main.rb, and no bin in #{App::CONFIG}"}" unless o[:app].entry?
       refuse_blocked(o, 'build')

@@ -32,7 +32,7 @@ cp -R "$APPS/bundled" bundled-here
   set -- $(ls -l hello-bundled); first=$5
   koh build
   set -- $(ls -l hello-bundled); [ "$5" = "$first" ] || fail "the second build grew from $first to $5"
-  [ "$(./hello-bundled)" = "$(cat koh.expect)" ] || fail "hello-bundled gave the wrong output"
+  [ "$(./hello-bundled | tr -d '\r')" = "$(tr -d '\r' < koh.expect)" ] || fail "hello-bundled gave the wrong output"
 )
 
 refuses() {  # <text it has to say> <command...>

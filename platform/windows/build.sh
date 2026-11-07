@@ -4,8 +4,10 @@
 #
 # What differs from ../linux/build.sh:
 # - The wrapped functions are kernel32 imports rather than libc, see vfs.c.
-# - The database goes in a PE section, as data after the image can't be signed cleanly.
-HERE=$(cd "$(dirname "$0")" && pwd -W); K=$(cd "$HERE/../.." && pwd -W); A=$K/examples/pact_broker; PACK="ruby $K/exe/koh"
+# - The database goes in a PE section, as data after the image can't be signed cleanly: see lib/kohakutou/pe.rb.
+#
+# KOH_RUNTIME_ONLY=1 links with no database, for that to add to. See build-runtime.sh.
+HERE=$(cd "$(dirname "$0")" && pwd -W); K=$(cd "$HERE/../.." && pwd -W); A=$(cygpath -m "${KOH_APPS:-$K/examples/pact_broker}"); PACK="ruby $K/exe/koh"
 M=$(cygpath -m "${KOH_WORK:-$HOME/koh}")
 PACK_OPTS="--skip-ext dll,exe,lib,def"
 [ "${KOH_TRIM-1}" != 1 ] || PACK_OPTS="$PACK_OPTS --trim"
@@ -95,12 +97,15 @@ build_app() {
     cp $(cygpath -m $MINGW_PREFIX/lib)/libmoldname.a $W/libOLDNAMES.a
     DLLIBS="-L$W $DLLIBS -lbcrypt -lntdll -luserenv -lsecur32 -lncrypt -lole32 -loleaut32 -liphlpapi -lshell32 -lpsapi -lpdh -lpowrprof -lnetapi32 -lsynchronization -lruntimeobject"
   fi
-  $PACK pack --gems $M/gems --app $app --out $W/$name.db --skip-file $W/$name.skip $PACK_OPTS
-  printf '.section .kohdb,"dr"\n.globl koh_db\n.globl koh_db_end\nkoh_db:\n.incbin "%s"\nkoh_db_end:\n' "$W/$name.db" > $W/db.S
-  clang -c $W/db.S -o $W/db.o
-  clang -O2 -static -fuse-ld=lld $WRAPS $DLWRAP -Wl,--gc-sections -s -o $M/out/$name.exe \
-    $W/vfs.o $DLOBJ $W/extinit.o $W/stub.o $W/db.o ${RENAMED:-$ALLA $EXTA enc/libenc.a enc/libtrans.a enc/encinit.o $LIBRUBY} $GEMLIBS $DLLIBS \
+  clang -O2 -static -fuse-ld=lld $WRAPS $DLWRAP -Wl,--gc-sections -s -o $W/$name.linked.exe \
+    $W/vfs.o $DLOBJ $W/extinit.o $W/stub.o ${RENAMED:-$ALLA $EXTA enc/libenc.a enc/libtrans.a enc/encinit.o $LIBRUBY} $GEMLIBS $DLLIBS \
     -lssl -lcrypto -lyaml -lz -lsqlite3 -lffi -lgmp -liconv -llzma $(ruby -e 'print RbConfig::CONFIG["LIBS"]') -lcrypt32 -lws2_32 -luser32 -ladvapi32 -lm
+  if [ "${KOH_RUNTIME_ONLY-0}" = 1 ]; then
+    cp $W/$name.linked.exe $M/out/$name.exe
+  else
+    $PACK pack --gems $M/gems --app $app --out $W/$name.db --skip-file $W/$name.skip $PACK_OPTS
+    $PACK join $W/$name.linked.exe $W/$name.db $M/out/$name.exe
+  fi
   ls -la $M/out/$name.exe; ldd $M/out/$name.exe
 }
 for a in ${APPS:-client broker pactffi}; do build_app $a; done

@@ -1,18 +1,24 @@
-/* Windows: Ruby + the code db in a PE section of its own, so an Authenticode signature covers it. */
+/* Windows: Ruby + the code db in a PE section of its own, so an Authenticode signature covers it. lib/kohakutou/pe.rb
+   adds the section, so this finds it from the image's headers rather than from a symbol. */
 #include <ruby.h>
+#include <windows.h>
 #include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "static_exts.h"
 sqlite3 *koh_vfs_db;
 void koh_vfs_index(void);
-extern unsigned char koh_db[], koh_db_end[];
 static void die(const char *m){ fprintf(stderr,"kohakutou: %s\n",m); _exit(70); }
 static void open_db(void){
-  sqlite3 *db; long long n=koh_db_end-koh_db;
+  sqlite3 *db; unsigned char *base=(unsigned char *)GetModuleHandleW(0), *data=0; long long n=0;
+  IMAGE_NT_HEADERS *nt=(IMAGE_NT_HEADERS *)(base+((IMAGE_DOS_HEADER *)base)->e_lfanew);
+  IMAGE_SECTION_HEADER *s=IMAGE_FIRST_SECTION(nt);
+  for(int i=0;i<nt->FileHeader.NumberOfSections;i++)
+    if(!memcmp(s[i].Name,".kohdb\0",8)){ data=base+s[i].VirtualAddress; n=s[i].Misc.VirtualSize; }
   if(n<=0) die("no code db section");
   if(sqlite3_open_v2(":memory:",&db,SQLITE_OPEN_READWRITE,0)) die("sqlite open");
-  if(sqlite3_deserialize(db,"main",koh_db,n,n,SQLITE_DESERIALIZE_READONLY)) die("deserialize");
+  if(sqlite3_deserialize(db,"main",data,n,n,SQLITE_DESERIALIZE_READONLY)) die("deserialize");
   koh_vfs_db=db; koh_vfs_index();
 }
 int main(int argc,char **argv){
@@ -20,6 +26,10 @@ int main(int argc,char **argv){
   RUBY_INIT_STACK;
   ruby_init();
   open_db();
+  /* What koh builds from. Ruby's own names can't say, as to Ruby the script is /__koh__/app/main.rb. */
+  { wchar_t w[32768]; char self[98304];
+    if(!GetModuleFileNameW(0,w,32768)||!WideCharToMultiByte(CP_UTF8,0,w,-1,self,sizeof self,0,0)) die("can't find this binary");
+    rb_define_global_const("KOH_EXE",rb_obj_freeze(rb_utf8_str_new_cstr(self))); }
   koh_register_static_exts();
   char **o=calloc(argc+7,sizeof(char*)); int c=0;
   o[c++]=argv[0]; o[c++]="--disable=gems"; o[c++]="--disable=rubyopt";

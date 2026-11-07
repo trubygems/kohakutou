@@ -84,6 +84,8 @@ if [ -z "$ONLY" ]; then
   else FAIL=$((FAIL+1)); row database FAIL - - - "see $OUT/database.log"; fi
   if [ -f "$OUT/macho.passed" ]; then PASS=$((PASS+1)); row macho ok - - - "the Mach-O rewriter on a made-up binary"
   else FAIL=$((FAIL+1)); row macho FAIL - - - "see $OUT/macho.log"; fi
+  if [ -f "$OUT/pe.passed" ]; then PASS=$((PASS+1)); row pe ok - - - "the PE rewriter on a made-up binary"
+  else FAIL=$((FAIL+1)); row pe FAIL - - - "see $OUT/pe.log"; fi
   if [ -f "$OUT/app.passed" ]; then PASS=$((PASS+1)); row app ok - - - "reading Gemfile.lock and koh.yml"
   else FAIL=$((FAIL+1)); row app FAIL - - - "see $OUT/app.log"; fi
 fi

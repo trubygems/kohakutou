@@ -25,8 +25,52 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  windows:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+  
+      # As kohakutou.yml's Windows job, as a layer's key includes the location and the packages.
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        with:
+          msystem: CLANGARM64
+          location: C:\koh-msys
+          update: false
+          install: >-
+            make tar patch diffutils perl gzip curl
+            mingw-w64-clang-aarch64-ca-certificates
+            mingw-w64-clang-aarch64-clang
+            mingw-w64-clang-aarch64-lld
+            mingw-w64-clang-aarch64-llvm
+            mingw-w64-clang-aarch64-openssl
+            mingw-w64-clang-aarch64-zlib
+            mingw-w64-clang-aarch64-xz
+            mingw-w64-clang-aarch64-libyaml
+            mingw-w64-clang-aarch64-sqlite3
+            mingw-w64-clang-aarch64-libffi
+            mingw-w64-clang-aarch64-gmp
+            mingw-w64-clang-aarch64-pkgconf
+            mingw-w64-clang-aarch64-libxml2
+            mingw-w64-clang-aarch64-libxslt
+
+      # The same paths as kohakutou.yml's Windows job, as a layer's key includes them.
+      - name: Collect the Windows runtimes
+        run: bash platform/windows/release-runtime.sh dist C:/koh
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: kohakutou-runtimes-windows
+          path: dist/
+          if-no-files-found: error
+
   release:
-    needs: macos
+    needs: [macos, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -37,6 +81,11 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: kohakutou-runtimes-macos
+          path: dist
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: kohakutou-runtimes-windows
           path: dist
 
       - name: Collect the runtimes

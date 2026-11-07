@@ -91,6 +91,8 @@ fi
 
 if wanted macho; then
   if ruby "$K/test/macho_test.rb" > "$LOGS/macho.log" 2>&1; then pass macho; else fail macho "see $LOGS/macho.log"; fi
+  if ruby "$K/test/pe_test.rb" > "$LOGS/pe.log" 2>&1; then pass pe; else fail pe "see $LOGS/pe.log"; fi
+  if ruby "$K/test/prune_test.rb" > "$LOGS/prune.log" 2>&1; then pass prune; else fail prune "see $LOGS/prune.log"; fi
   if ruby "$K/test/app_test.rb" > "$LOGS/app.log" 2>&1; then pass app; else fail app "see $LOGS/app.log"; fi
 fi
 

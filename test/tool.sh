@@ -8,8 +8,9 @@ OUT=${1:?usage: tool.sh <out dir>}
 K=$(cd "$(dirname "$0")/.." && pwd)
 export PLATFORM=${PLATFORM:-linux/arm64}
 if [ -z "${KOH_IMAGE_RUNTIME:-}" ]; then
-  # shellcheck disable=SC2046
-  export $("$K/docker/layers.sh" ensure runtime)
+  vars=$("$K/docker/layers.sh" ensure runtime) || exit 1
+  # shellcheck disable=SC2086
+  export $vars
 fi
 C=koh-test-tool${SUFFIX:-}; R=""
 T=$(mktemp -d); trap 'rm -rf "$T"; docker rm -f "$C" ${R:+"$R"} >/dev/null 2>&1 || true' EXIT

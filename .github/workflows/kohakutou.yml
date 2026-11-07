@@ -72,6 +72,17 @@ jobs:
           export NETWORK
           examples/pact_broker/roundtrip.sh out
 
+      # With no Ruby or compiler on the PATH, the same checks test/tool.sh runs in a bare Alpine.
+      - name: The koh binary
+        run: |
+          T=$(mktemp -d)
+          mkdir "$T/bin" "$T/apps" "$T/work"
+          cp "$(cygpath -u "$KOH_WORK")/out/koh.exe" "$T/bin/"
+          for app in cli stdlib bundled sinatra ffi; do cp -R "examples/$app" "$T/apps/$app"; done
+          S=$PWD/test/tool-inner.sh
+          cd "$T/work"
+          PATH=$T/bin:/usr/bin KOH_TOOL_APPS=$T/apps sh "$S"
+      
       - name: Round trip through pact-ffi
         run: |
           # Nothing else in the image: no libc, shell or CA bundle but what the binaries carry.

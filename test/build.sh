@@ -14,8 +14,9 @@ OUT=${1:?usage: build.sh <out dir> [app...]}; shift
 K=$(cd "$(dirname "$0")/.." && pwd)
 export PLATFORM=${PLATFORM:-linux/arm64}
 if [ -z "${KOH_IMAGE_GEMS_TEST:-}" ] || [ -z "${KOH_IMAGE_RUNTIME:-}" ]; then
-  # shellcheck disable=SC2046
-  export $("$K/docker/layers.sh" ensure runtime gems-test)
+  vars=$("$K/docker/layers.sh" ensure runtime gems-test) || exit 1
+  # shellcheck disable=SC2086
+  export $vars
 fi
 C=koh-test-build${SUFFIX:-}
 STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"; docker rm -f "$C" >/dev/null 2>&1 || true' EXIT

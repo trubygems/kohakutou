@@ -7,7 +7,8 @@
 #
 # Only a runtime published from main can be released, so collect fails rather than building one. Nothing here runs
 # what it pulls, so one job on either arch can do all of Linux. macOS's files need a Mac to fetch and check them, so
-# platform/macos/release-runtime.sh puts them in <dir> first, and collect adds their macos.entries to the manifest.
+# platform/macos/release-runtime.sh and platform/windows/release-runtime.sh put them in <dir> first, and collect adds
+# their .entries files to the manifest.
 # Windows has no runtime yet.
 #
 # Env for publish: GITHUB_SERVER_URL, GITHUB_REPOSITORY and GITHUB_TOKEN
@@ -38,13 +39,14 @@ collect() {
     {\"file\": \"$file\", \"ruby\": \"$version\", \"series\": \"$series\", \"os\": \"linux\", \"arch\": \"$arch\", \"key\": \"$key\", \"sha256\": \"$(sha256sum "$dir/$file" | cut -d' ' -f1)\", \"tool\": \"$tool\", \"tool_sha256\": \"$(sha256sum "$dir/$tool" | cut -d' ' -f1)\"}"
     done
   done < <(awk '!/^#/ && NF { print $1, $2 }' platform/ruby-versions)
-  if [ -f "$dir/macos.entries" ]; then
+  for other in "$dir/macos.entries" "$dir/windows.entries"; do
+    [ -f "$other" ] || continue
     while IFS= read -r line; do
       entries+=",
 $line"
-    done < "$dir/macos.entries"
-    rm "$dir/macos.entries"
-  fi
+    done < "$other"
+    rm "$other"
+  done
   printf '{\n  "commit": "%s",\n  "runtimes": [%s\n  ]\n}\n' "$(git rev-parse HEAD)" "$entries" > "$dir/manifest.json"
   (cd "$dir" && sha256sum koh-* manifest.json > SHA256SUMS)
 }

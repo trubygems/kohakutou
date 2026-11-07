@@ -4,6 +4,7 @@ ROOT = File.expand_path('/__koh__/app')
 MAIN = "#{ROOT}/main.rb"
 DATA_TXT = "#{ROOT}/data/hello.txt"
 WINDOWS = RUBY_PLATFORM.match?(/mingw|mswin/)
+REAL_TMP = Dir.tmpdir
 $checks = 0; $failed = false
 
 def fail_check(name, why) = ($failed = true; puts("FAIL #{name}: #{why}"))
@@ -57,8 +58,8 @@ t('pread') { File.open(DATA_TXT, 'rb') { |f| f.pread(2, 2) } == 'll' }
 t('eof') { File.open(DATA_TXT) { |f| f.read; f.eof? } }
 t('fstat through an open file') { File.open(DATA_TXT) { |f| f.stat.size == 6 } }
 t('copy to a real file') do
-  IO.copy_stream(DATA_TXT, '/tmp/koh-vfs-copy')
-  File.read('/tmp/koh-vfs-copy') == "hello\n"
+  IO.copy_stream(DATA_TXT, "#{REAL_TMP}/koh-vfs-copy")
+  File.read("#{REAL_TMP}/koh-vfs-copy") == "hello\n"
 end
 t('a space and a non-ASCII name') { File.read("#{ROOT}/data/with space/café.txt") == "cafe\n" }
 
@@ -127,7 +128,7 @@ unless WINDOWS  # Windows refuses these with its own errors, from the OS
      -> { File.chmod(0o644, DATA_TXT) }, -> { File.chown(nil, nil, DATA_TXT) }, -> { File.truncate(DATA_TXT, 0) }, -> { File.write(DATA_TXT, 'x') }].all? { |f| ro.call(&f) }
   end
   t('a missing file is missing, not read-only') { begin; File.unlink("#{ROOT}/nope"); false; rescue Errno::ENOENT; true; end }
-  t('moving into the db is refused') { File.write('/tmp/koh-vfs-move', 'x'); ro.call { File.rename('/tmp/koh-vfs-move', "#{ROOT}/x") } }
+  t('moving into the db is refused') { File.write("#{REAL_TMP}/koh-vfs-move", 'x'); ro.call { File.rename("#{REAL_TMP}/koh-vfs-move", "#{ROOT}/x") } }
   t('nothing reaches the real root through a directory descriptor') do
     before = File.stat('/').mode
     File.open(ROOT) { |f| ro.call { f.chmod(0o777) } } && File.stat('/').mode == before
@@ -149,8 +150,8 @@ unless WINDOWS
   t('Dir#chdir back out to a real directory') { Dir.open('/tmp') { |d| Dir.chdir(ROOT) { d.chdir { Dir.pwd == File.realpath('/tmp') } } } }
   t('out of the db with ..') { Dir.chdir('/tmp') { Dir.chdir('/__koh__') { Dir.chdir('..') { Dir.pwd == '/' } } } }
   t('a real descriptor under a packed cwd') do
-    File.write('/tmp/koh-vfs-fd', 'real')
-    File.open('/tmp/koh-vfs-fd') { |f| Dir.chdir(ROOT) { f.stat.size == 4 && f.read == 'real' } }
+    File.write("#{REAL_TMP}/koh-vfs-fd", 'real')
+    File.open("#{REAL_TMP}/koh-vfs-fd") { |f| Dir.chdir(ROOT) { f.stat.size == 4 && f.read == 'real' } }
   end
   t('openat through a packed directory') { Dir.open(ROOT) { |d| d.children.include?('main.rb') } }
 end

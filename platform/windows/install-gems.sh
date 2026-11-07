@@ -27,6 +27,7 @@ done
 [ -d $M/gems/gems/railties-8.1.4.1 ] || gem $GI railties -v 8.1.4.1
 [ -d $M/gems/gems/activerecord-8.1.4.1 ] || gem $GI activerecord -v 8.1.4.1
 [ -d $M/gems/gems/actionpack-8.1.4.1 ] || gem $GI actionpack -v 8.1.4.1
+[ -d $M/gems/gems/tzinfo-data-1.2026.6 ] || gem $GI tzinfo-data -v 1.2026.6
 [ -d $M/gems/gems/padrino-core-0.16.0.pre4 ] || gem $GI padrino-core -v 0.16.0.pre4
 # As in ../linux/prepare.sh. No arm64 gem is published, but only its Ruby and an unused DLL are in it.
 [ -d $M/gems/gems/ffi-1.17.4 ] || gem $GI ffi -v 1.17.4

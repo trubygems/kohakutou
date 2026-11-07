@@ -167,6 +167,7 @@ static HANDLE extract(const char *key, long long sz) {
   HANDLE h = REAL(CreateFileW)(path, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                0, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, 0);
   if (h == INVALID_HANDLE_VALUE) return h;
+  SetFileTime(h, &koh_vfs_ft, &koh_vfs_ft, &koh_vfs_ft);
   EnterCriticalSection(&mu);
   if (!q) sqlite3_prepare_v2(koh_vfs_db, "select contents from files where path=?", -1, &q, 0);
   sqlite3_bind_text(q, 1, key, -1, SQLITE_TRANSIENT);
@@ -197,7 +198,6 @@ WRAP(HANDLE, CreateFileW, (LPCWSTR p, DWORD acc, DWORD sh, LPSECURITY_ATTRIBUTES
   if ((acc & WRITES) || cr == CREATE_NEW || cr == CREATE_ALWAYS || cr == TRUNCATE_EXISTING) { SetLastError(ERROR_ACCESS_DENIED); return INVALID_HANDLE_VALUE; }
   if (!k) { SetLastError(ERROR_FILE_NOT_FOUND); return INVALID_HANDLE_VALUE; }
   if (k == 2) {
-    if (!(fl & FILE_FLAG_BACKUP_SEMANTICS)) { SetLastError(ERROR_ACCESS_DENIED); return INVALID_HANDLE_VALUE; }
     return fake_new(key, 2, 0);
   }
   return (acc & READS) ? extract(key, sz) : fake_new(key, 1, sz);
@@ -268,6 +268,12 @@ WRAP(BOOL, GetFileAttributesExW, (LPCWSTR p, GET_FILEEX_INFO_LEVELS l, LPVOID ou
   d->ftCreationTime = d->ftLastAccessTime = d->ftLastWriteTime = koh_vfs_ft;
   d->nFileSizeHigh = (DWORD)(sz >> 32); d->nFileSizeLow = (DWORD)sz;
   return TRUE;
+}
+WRAP(BOOL, CreateDirectoryW, (LPCWSTR p, LPSECURITY_ATTRIBUTES sa)) {
+  char key[MAX];
+  if (!virt(p, key)) return REAL(CreateDirectoryW)(p, sa);
+  SetLastError(ERROR_ALREADY_EXISTS);
+  return FALSE;
 }
 static void fill_find(WIN32_FIND_DATAW *fd, const char *name, int k, long long sz) {
   memset(fd, 0, sizeof *fd);

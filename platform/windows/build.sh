@@ -34,7 +34,7 @@ cd $RB
 ARCH=$(ruby -r rbconfig -e 'print RbConfig::CONFIG["arch"]')
 INC="-I$RB -I$RB/include -I$RB/.ext/include/$ARCH -I$W"  # not include/ruby: its io.h would shadow the CRT's
 WRAPS=""
-for f in CreateFileW CloseHandle GetFileType GetFileInformationByHandle GetFileInformationByHandleEx GetFinalPathNameByHandleW \
+for f in CreateFileW CreateDirectoryW CloseHandle GetFileType GetFileInformationByHandle GetFileInformationByHandleEx GetFinalPathNameByHandleW \
   DeviceIoControl GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFullPathNameW GetCurrentDirectoryW _wchdir _wopen _wfopen; do
   WRAPS="$WRAPS -Wl,--wrap=__imp_$f"
 done

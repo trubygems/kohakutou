@@ -90,6 +90,7 @@ if wanted no-debug-eval && [ -x "$OUT/hello" ]; then
 fi
 
 if wanted macho; then
+  if ruby "$K/test/database_test.rb" > "$LOGS/database.log" 2>&1; then pass database; else fail database "see $LOGS/database.log"; fi
   if ruby "$K/test/macho_test.rb" > "$LOGS/macho.log" 2>&1; then pass macho; else fail macho "see $LOGS/macho.log"; fi
   if ruby "$K/test/pe_test.rb" > "$LOGS/pe.log" 2>&1; then pass pe; else fail pe "see $LOGS/pe.log"; fi
   if ruby "$K/test/prune_test.rb" > "$LOGS/prune.log" 2>&1; then pass prune; else fail prune "see $LOGS/prune.log"; fi

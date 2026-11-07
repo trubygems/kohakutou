@@ -19,11 +19,9 @@ static void open_db(void){
     if(!memcmp(s[i].Name,".kohdb\0",8)){ data=base+s[i].VirtualAddress; n=s[i].Misc.VirtualSize; }
   if(n<72) die("no code db section");
   { unsigned long expected = (unsigned long)data[68] << 24 | (unsigned long)data[69] << 16 | (unsigned long)data[70] << 8 | (unsigned long)data[71];
-    if(expected){
-      unsigned long got = crc32(0, data, 68);
-      got = crc32(got, data + 72, n - 72);
-      if(got != expected) die("the packed database is damaged: its checksum doesn't match");
-    } }
+    unsigned long got = crc32(0, data, 68);
+    got = crc32(got, data + 72, n - 72);
+    if(got != expected) die("the packed database is damaged: its checksum doesn't match"); }
   if(sqlite3_open_v2(":memory:",&db,SQLITE_OPEN_READWRITE,0)) die("sqlite open");
   if(sqlite3_deserialize(db,"main",data,n,n,SQLITE_DESERIALIZE_READONLY)) die("deserialize");
   koh_vfs_db=db; koh_vfs_index();

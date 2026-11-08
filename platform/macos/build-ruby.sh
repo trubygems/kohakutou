@@ -31,6 +31,7 @@ if ! "$M/ruby/bin/ruby" -v -ropenssl -rzlib -ryaml -e 'puts OpenSSL::OPENSSL_VER
   echo "ERROR: Ruby did not build with OpenSSL"
   echo "installed openssl files:"; find "$M/ruby" -name 'openssl*' -print
   echo "make.log openssl-related lines:"; grep -n -i "openssl" "$M/make.log" | head -80
+  echo "mkmf.log tail:"; tail -50 "$M/ruby-"*"/ext/openssl/mkmf.log"
   echo "install.log tail:"; tail -20 "$M/install.log"
   exit 1
 fi

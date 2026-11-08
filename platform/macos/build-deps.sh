@@ -14,6 +14,8 @@ if [ "$(cat "$D/.pins" 2>/dev/null)" = "$WANT" ]; then echo "dependencies are up
 rm -rf "$D" "$S"; mkdir -p "$D" "$S"
 unset PKG_CONFIG_PATH CPATH LIBRARY_PATH CFLAGS CPPFLAGS LDFLAGS
 export PKG_CONFIG_LIBDIR=/nonexistent
+export CC="$CLANG -arch $ARCH"
+export CFLAGS="-arch $ARCH"
 J=$(sysctl -n hw.ncpu)
 
 # Unpacks the pinned tarball and moves into it.
@@ -39,7 +41,7 @@ step zlib make -j"$J" install
 
 # Its config.sub is from 2018 and doesn't know arm64.
 unpack yaml
-step yaml ./configure --prefix="$D" --disable-shared --enable-static --build="$(uname -m | sed s/arm64/aarch64/)-apple-darwin"
+step yaml ./configure --prefix="$D" --disable-shared --enable-static --build="$(echo "$ARCH" | sed s/arm64/aarch64/)-apple-darwin"
 step yaml make -j"$J" install
 
 # The same features the sqlite3 gem turns on when it builds its own copy. The shell runs a test's koh.dbsql.
@@ -50,8 +52,7 @@ step sqlite make -j"$J" install
 
 # The Mac's own CA bundle is /etc/ssl/cert.pem, so look there and not under the build directory.
 unpack openssl
-step openssl ./Configure "darwin64-$(uname -m)-cc" no-shared no-module no-legacy no-engine no-apps no-tests no-docs \
-  --prefix="$D" --libdir=lib --openssldir=/etc/ssl
+step openssl env CFLAGS="-arch $ARCH" LDFLAGS="-arch $ARCH" ./Configure "darwin64-$ARCH-cc" no-shared no-module no-legacy no-engine no-apps no-tests no-docs --prefix="$D" --libdir=lib --openssldir=/etc/ssl
 step openssl make -j"$J"
 step openssl make install_sw
 

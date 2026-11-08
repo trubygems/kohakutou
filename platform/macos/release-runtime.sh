@@ -10,7 +10,7 @@ cd "$(dirname "$0")/../.."
 [ $# = 2 ] || { echo "usage: $0 <dir> <work>" >&2; exit 1; }
 dir=$1; work=$2
 
-arch=$(uname -m)
+arch=${ARCH:-$(uname -m)}
 [ "$arch" != x86_64 ] || arch=amd64
 sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
 

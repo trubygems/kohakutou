@@ -18,10 +18,10 @@ ls $M/gems/gems/nokogiri-*/ports/*/libxml2/*/lib/libxml2.a >/dev/null 2>&1 || $G
 [ -d $M/gems/gems/padrino-core-0.16.0.pre4 ] || $GI padrino-core -v 0.16.0.pre4
 # As in ../linux/prepare.sh, the gem for its Ruby and the static build of the same library version.
 [ -d $M/gems/gems/ffi-1.17.4 ] || $GI ffi -v 1.17.4
-[ -d $M/gems/gems/pact-ffi-0.5.8.1-$(uname -m)-darwin ] || gem install --no-document --install-dir $M/gems --ignore-dependencies --platform $(uname -m)-darwin pact-ffi -v 0.5.8.1
+[ -d $M/gems/gems/pact-ffi-0.5.8.1-$ARCH-darwin ] || gem install --no-document --install-dir $M/gems --ignore-dependencies --platform $ARCH-darwin pact-ffi -v 0.5.8.1
 sh $K/platform/hold-gems.sh $M/gems
 L=$M/static-libs; mkdir -p $L
 if [ ! -f $L/libpact_ffi.a ]; then
-  F=libpact_ffi-macos-$(uname -m | sed s/arm64/aarch64/).a.gz; U=https://github.com/pact-foundation/pact-reference/releases/download/libpact_ffi-v0.5.8/$F
+  F=libpact_ffi-macos-$(echo "$ARCH" | sed s/arm64/aarch64/).a.gz; U=https://github.com/pact-foundation/pact-reference/releases/download/libpact_ffi-v0.5.8/$F
   ( cd $L && curl -fsSL -O $U && curl -fsSL -O $U.sha256 && shasum -a 256 -c $F.sha256 && gunzip -c $F > libpact_ffi.a && rm $F $F.sha256 )
 fi

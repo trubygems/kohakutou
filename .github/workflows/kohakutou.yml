@@ -100,8 +100,8 @@ jobs:
 
   macos:
     if: ${{ !inputs.only || inputs.only == 'macos' }}
-    name: macos-arm64-ruby-${{ matrix.ruby }}
-    runs-on: macos-latest
+    name: macos-${{ matrix.arch }}-ruby-${{ matrix.ruby }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 150
     permissions:
       contents: read
@@ -109,9 +109,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ruby: ['4.0', '3.4']
+        include:
+          - runner: macos-latest
+            arch: arm64
+            ruby: '4.0'
+          - runner: macos-15-intel
+            arch: x86_64
+            ruby: '4.0'
     env:
       KOH_RUBY_SERIES: ${{ matrix.ruby }}
+      # Pass through the arch under Rosetta: match the runner's machine arch regardless of the shell.
+      KOH_ARCH: ${{ matrix.arch }}
       # Fixed, as Ruby's prefix and the gems' Makefiles hold this path. Not in /tmp, which is a symlink.
       KOH_WORK: /Users/Shared/koh-${{ matrix.ruby }}
     steps:
@@ -130,7 +138,7 @@ jobs:
         run: sh platform/macos/build.sh
 
       - name: Measure the binaries
-        run: sh platform/sizes.sh macos-arm64-ruby-${{ matrix.ruby }} "$KOH_WORK/out"
+        run: sh platform/sizes.sh macos-${{ matrix.arch }}-ruby-${{ matrix.ruby }} "$KOH_WORK/out"
 
       - name: Round trip
         run: bash platform/macos/roundtrip.sh "$KOH_WORK/out"
@@ -141,7 +149,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: kohakutou-pact-broker-macos-arm64-ruby-${{ matrix.ruby }}
+          name: kohakutou-pact-broker-macos-${{ matrix.arch }}-ruby-${{ matrix.ruby }}
           path: ${{ env.KOH_WORK }}/out/
           if-no-files-found: error
 

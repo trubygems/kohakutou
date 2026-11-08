@@ -30,7 +30,7 @@ make install > "$M/install.log" 2>&1 || { tail -30 "$M/install.log"; exit 1; }
 if ! "$M/ruby/bin/ruby" -v -ropenssl -rzlib -ryaml -e 'puts OpenSSL::OPENSSL_VERSION'; then
   echo "ERROR: Ruby did not build with OpenSSL"
   echo "installed openssl files:"; find "$M/ruby" -name 'openssl*' -print
-  echo "make.log openssl section:"; grep -n -A30 "configuring openssl" "$M/make.log" | head -80
+  echo "make.log openssl-related lines:"; grep -n -i "openssl" "$M/make.log" | head -80
   echo "install.log tail:"; tail -20 "$M/install.log"
   exit 1
 fi

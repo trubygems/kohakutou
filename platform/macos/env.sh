@@ -9,7 +9,7 @@ export KOH_RUBY_SERIES=${KOH_RUBY_SERIES:-4.0}
 V=$(awk -v s="$KOH_RUBY_SERIES" '$1 == s { print $2 }' "$K/platform/ruby-versions")
 SHA=$(awk -v s="$KOH_RUBY_SERIES" '$1 == s { print $3 }' "$K/platform/ruby-versions")
 [ -n "$V" ] || { echo "KOH_RUBY_SERIES=$KOH_RUBY_SERIES isn't in platform/ruby-versions" >&2; exit 1; }
-ARCH=$(uname -m)
+ARCH=${KOH_ARCH:-$(uname -m)}
 case "$ARCH" in
   x86_64|arm64) ;;
   *) echo "KOH_ARCH=$ARCH isn't x86_64 or arm64" >&2; exit 1 ;;

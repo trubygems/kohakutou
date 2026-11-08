@@ -137,6 +137,16 @@ jobs:
       - name: Build the binaries
         run: sh platform/macos/build.sh
 
+      - name: Verify output architecture
+        run: |
+          expected="${{ matrix.arch }}"
+          for f in broker client pactffi; do
+            p="$KOH_WORK/out/$f"
+            actual="$(file -b "$p" | sed -n 's/Mach-O 64-bit executable \([A-Za-z0-9_-]*\).*/\1/p')"
+            echo "$f: $actual"
+            [ "$actual" = "$expected" ] || { echo "ERROR: $p is $actual, expected $expected" >&2; exit 1; }
+          done
+
       - name: Measure the binaries
         run: sh platform/sizes.sh macos-${{ matrix.arch }}-ruby-${{ matrix.ruby }} "$KOH_WORK/out"
 

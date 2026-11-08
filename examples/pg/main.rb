@@ -9,4 +9,4 @@ rescue PG::ConnectionBad
 end
 conn.exec('create table t (a text)')
 conn.exec_params('insert into t values ($1)', ['row'])
-puts conn.exec('select a from t').values.inspect, conn.server_version / 10000
+puts conn.exec('select a from t').values.inspect

@@ -1,5 +1,1 @@
-$(case "$(uname -s 2>/dev/null)" in
-  Darwin*) echo "$KOH_LIBDIR/libpq.a" ;;
-  MINGW*|MSYS*) echo "-Wl,--start-group -lpq -lpgport -lpgcommon -lpgcommon_shlib -lpgport_shlib -lintl -Wl,--end-group -lwldap32 -lsecur32 -lcrypt32" ;;
-  *) echo "-lpgcommon_shlib -lpgport_shlib" ;;
-esac)
+$(case "$(uname -s 2>/dev/null)" in Darwin*) echo "$KOH_LIBDIR/libpq.a" ;; MINGW*|MSYS*) echo "-Wl,--start-group -lpq -lpgport -lpgcommon -lpgcommon_shlib -lpgport_shlib -lintl -Wl,--end-group -lwldap32 -lsecur32 -lcrypt32" ;; *) echo "-lpgcommon_shlib -lpgport_shlib" ;; esac)

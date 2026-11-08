@@ -20,7 +20,7 @@ fi
 cd "ruby-$V"
 unset PKG_CONFIG_PATH
 export PKG_CONFIG_LIBDIR="$D/lib/pkgconfig"
-./configure --prefix="$M/ruby" --disable-shared --disable-install-doc --with-static-linked-ext \
+./configure --prefix="$M/ruby" --disable-shared --disable-install-doc --disable-dtrace --with-static-linked-ext \
   --without-gmp --with-out-ext=gdbm,readline,dbm,fiddle --with-opt-dir="$D" --with-openssl-dir="$D" \
   CC="clang -arch $ARCH ${SDKROOT:+-isysroot $SDKROOT}" CFLAGS="-arch $ARCH ${SDKROOT:+-isysroot $SDKROOT}" \
   CPPFLAGS="-arch $ARCH -I$D/include ${SDKROOT:+-isysroot $SDKROOT}" LDFLAGS="-arch $ARCH -L$D/lib ${SDKROOT:+-isysroot $SDKROOT}" \

@@ -1,4 +1,5 @@
 #!/bin/bash
+if [ -n "${KOH_ARCH:-}" ] && [ "${KOH_ARCH}" != "$(uname -m)" ] && command -v arch >/dev/null 2>&1; then exec arch -"${KOH_ARCH}" "$0" "$@"; fi
 # Native round trip of the Mac binaries, in the shape of ../../examples/pact_broker/roundtrip.sh
 OUT=${1:?usage: roundtrip.sh <dir holding the broker and client binaries>}; HERE=$(cd "$(dirname "$0")/../../examples/pact_broker" && pwd); PACT=$HERE/GettingStartedOrderWeb-GettingStartedOrderApi.json
 C=GettingStartedOrderWeb; P=GettingStartedOrderApi; PORT=${PORT:-19393}; H=http://127.0.0.1:$PORT; U=/pacts/provider/$P/consumer/$C/latest

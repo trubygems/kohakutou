@@ -1,4 +1,5 @@
 #!/bin/sh
+if [ -n "${KOH_ARCH:-}" ] && [ "${KOH_ARCH}" != "$(uname -m)" ] && command -v arch >/dev/null 2>&1; then exec arch -"${KOH_ARCH}" "$0" "$@"; fi
 # Native macOS build: run build-ruby.sh or ../native-layers.sh ensure first. Binaries go to $KOH_WORK/out.
 #
 # What differs from ../linux/build.sh:

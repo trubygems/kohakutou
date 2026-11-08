@@ -1,4 +1,5 @@
 #!/bin/bash
+if [ -n "${KOH_ARCH:-}" ] && [ "${KOH_ARCH}" != "$(uname -m)" ] && command -v arch >/dev/null 2>&1; then exec arch -"${KOH_ARCH}" "$0" "$@"; fi
 # Gets the macOS and Windows build trees into $KOH_WORK, each built on the one below only when no tarball exists for its
 # inputs. These can't run in a container, so where docker/layers.sh has images this has tarballs:
 #

@@ -1,4 +1,5 @@
 #!/bin/sh
+if [ -n "${KOH_ARCH:-}" ] && [ "${KOH_ARCH}" != "$(uname -m)" ] && command -v arch >/dev/null 2>&1; then exec arch -"${KOH_ARCH}" "$0" "$@"; fi
 # Installs the pact binaries' gems to $KOH_WORK/gems and their static library to $KOH_WORK/static-libs, and whichever of
 # them are already there it leaves. Runs when building the gems layer, see ../native-layers.sh, and from build.sh.
 K=$(cd "$(dirname "$0")/../.." && pwd)

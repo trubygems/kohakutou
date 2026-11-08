@@ -1,4 +1,5 @@
 #!/bin/sh
+if [ -n "${KOH_ARCH:-}" ] && [ "${KOH_ARCH}" != "$(uname -m)" ] && command -v arch >/dev/null 2>&1; then exec arch -"${KOH_ARCH}" "$0" "$@"; fi
 # The macOS prebuilt runtime and the koh binary made from it, as $KOH_WORK/out/runtime and $KOH_WORK/out/koh. An app's
 # database replaces the runtime's section of zeros, so packaging one needs no linker: see lib/kohakutou/macho.rb.
 #

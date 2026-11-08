@@ -78,7 +78,8 @@ build_app() {
       echo "static ext: $F"
     done
   done
-  [ ! -f $app/koh.libs ] || GEMLIBS="$GEMLIBS $(eval echo "$(cat $app/koh.libs)")"
+  if [ -f $app/koh.libs ]; then GEMLIBS="$GEMLIBS -Wl,--start-group -lpq -lpgport -lpgcommon -lpgcommon_shlib -lpgport_shlib -lintl -Wl,--end-group -lwldap32 -lsecur32 -lcrypt32"; fi
+
   echo "gem libs:$GEMLIBS"
   printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void koh_register_static_exts(void){%s}\n' "$DECL" "$REG" > $W/static_exts.h
   clang -O2 $INC -c $W/extinit.c -o $W/extinit.o

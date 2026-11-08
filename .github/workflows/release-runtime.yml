@@ -58,6 +58,7 @@ jobs:
             mingw-w64-clang-aarch64-pkgconf
             mingw-w64-clang-aarch64-libxml2
             mingw-w64-clang-aarch64-libxslt
+            mingw-w64-clang-aarch64-postgresql
 
       # The same paths as kohakutou.yml's Windows job, as a layer's key includes them.
       - name: Collect the Windows runtimes

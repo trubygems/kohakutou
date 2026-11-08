@@ -121,7 +121,7 @@ jobs:
       # Pass through the arch under Rosetta: match the runner's machine arch regardless of the shell.
       KOH_ARCH: ${{ matrix.arch }}
       # Fixed, as Ruby's prefix and the gems' Makefiles hold this path. Not in /tmp, which is a symlink.
-      KOH_WORK: /Users/Shared/koh-${{ matrix.ruby }}
+      KOH_WORK: /Users/Shared/koh-${{ matrix.arch }}-${{ matrix.ruby }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

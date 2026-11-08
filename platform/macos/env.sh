@@ -25,5 +25,9 @@ if xcrun --show-sdk-version >/dev/null 2>&1; then XCRUN=xcrun; else XCRUN="arch 
 export CLANG XCRUN
 SDK_VERSION=$($XCRUN --show-sdk-version 2>/dev/null || echo 15.0)
 export SDK_VERSION
+# Tell the compiler where the SDK is so it doesn't call xcrun itself; that fails when an arm64-only
+# toolchain runs under Rosetta for an x86_64 build.
+SDK_PATH=$($XCRUN --show-sdk-path 2>/dev/null || true)
+if [ -n "$SDK_PATH" ]; then export SDKROOT=$SDK_PATH; fi
 
 export ARCH

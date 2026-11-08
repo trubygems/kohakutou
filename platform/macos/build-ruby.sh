@@ -22,8 +22,8 @@ unset PKG_CONFIG_PATH
 export PKG_CONFIG_LIBDIR="$D/lib/pkgconfig"
 ./configure --prefix="$M/ruby" --disable-shared --disable-install-doc --with-static-linked-ext \
   --without-gmp --with-out-ext=gdbm,readline,dbm,fiddle --with-opt-dir="$D" --with-openssl-dir="$D" \
-  CC="clang -arch $ARCH" CFLAGS="-arch $ARCH" \
-  CPPFLAGS="-arch $ARCH -I$D/include" LDFLAGS="-arch $ARCH -L$D/lib" \
+  CC="clang -arch $ARCH ${SDKROOT:+-isysroot $SDKROOT}" CFLAGS="-arch $ARCH ${SDKROOT:+-isysroot $SDKROOT}" \
+  CPPFLAGS="-arch $ARCH -I$D/include ${SDKROOT:+-isysroot $SDKROOT}" LDFLAGS="-arch $ARCH -L$D/lib ${SDKROOT:+-isysroot $SDKROOT}" \
   ac_cv_func_dup3=no ac_cv_func_pipe2=no > "$M/configure.log"
 make -j"$(sysctl -n hw.ncpu)" > "$M/make.log" 2>&1 || { tail -25 "$M/make.log"; exit 1; }
 make install > "$M/install.log" 2>&1 || { tail -30 "$M/install.log"; exit 1; }

@@ -59,5 +59,6 @@ These run on Linux through `build.sh` and `run.sh`, and on macOS through `native
 
 `native.sh` can't run an app in an empty image, so it checks instead that each binary links only system
 libraries. It skips apps with a `koh.service` or `koh.libs`. Its runtime checks are that the bare runtime refuses
-its placeholder database, and that what `koh` makes on it is validly signed and runs. Windows hasn't run any of
-this.
+its placeholder database, and that what `koh` makes on it is validly signed and runs. The unseen broker/client
+feature smoke has a native port, `experiments/unseen-native.sh`, for macOS and Windows; the Linux version also
+verifies the FROM scratch image. Windows hasn't run all of `test/` yet.

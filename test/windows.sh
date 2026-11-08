@@ -55,6 +55,11 @@ for d in "$STAGE"/*/; do
     continue
   fi
   bin="$OUT/$name.exe"
+  if [ ! -f "$bin" ]; then
+    FAIL=$((FAIL+1)); row "$name" FAIL "missing binary $bin (build produced no output)"
+    echo "=== build log ==="; tail -30 "$log"
+    continue
+  fi
   args=()
   [ -f "$d/koh.args" ] && read -r -a args < "$d/koh.args"
   if [ -f "$d/koh.refuses" ]; then

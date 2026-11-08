@@ -10,9 +10,11 @@ now find the checkout themselves. They haven't been run again since that change.
 | `Dockerfile` | Ruby image with fat LTO objects (`LTO=1`) and a minimal OpenSSL 3.5.9 (`OSSL=1`) |
 | `ossl-flags` | The `Configure` options for that OpenSSL |
 | `trace.sh` | Runs the round trip's workload, and lists the packed files the broker and client used |
-| `unseen.sh` | 24 broker and client features that workload never touches, which shaking could break |
+| `unseen.sh` | 24 broker and client features that workload never touches, which shaking could break (Linux/Docker, includes FROM scratch) |
+| `unseen-native.sh` | Same 24 checks against native macOS/Windows binaries (no Docker image, no FROM scratch verification) |
 
-`unseen.sh` and `trace.sh` take a directory of Linux binaries and use Docker. What a smaller OpenSSL
+`unseen.sh` takes a directory of Linux binaries and uses Docker. `unseen-native.sh` runs the same 24
+broker/client checks against native macOS or Windows binaries. What a smaller OpenSSL
 could break is covered by the `tls` app in [`../test/apps`](../test/apps), so run that against any change here.
 
 ## LTO

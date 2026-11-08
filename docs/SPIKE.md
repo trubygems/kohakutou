@@ -1,6 +1,8 @@
 # Kohakutou spike report
 
-Status on 5 November 2026, at commit `614a350`. The spike works: real Ruby apps run as one static
+Status on 5 November 2026, at commit `614a350`. An 8 November 2026 update follows: `examples/pg` now
+builds and runs on Linux, macOS and Windows, and release-runtime run 370 published Linux, macOS and
+Windows runtime artifacts successfully. The spike works: real Ruby apps run as one static
 binary on Linux, macOS and Windows, and pass a contract test round trip in CI. It isn't a product
 yet. There is no gem, no CLI and no release, and two of the eight platforms traveling-ruby ships
 have never been built.
@@ -360,8 +362,9 @@ from `RubyVM::InstructionSequence` binaries, which come to 7.3 MB, or 3.7 MB def
 
 **Untested**
 
-- `mysql2`. `pg` works on Linux with Alpine's static libpq, tested with password authentication and no
-  TLS, but hasn't been built on macOS or Windows.
+- `mysql2`. `pg` now builds and runs on Linux, macOS and Windows: a vendored static libpq on macOS, the Windows MSYS2
+  PostgreSQL package on Windows, and Alpine's libpq on Linux. Password authentication and no TLS have been exercised;
+  TLS and a broader load test remain.
 - Any gem whose library exists only as a shared build. These need a static build, or an
   extract-at-runtime fallback that doesn't exist yet.
 - Load: all timings and memory figures come from single runs, not from a load test.
@@ -583,11 +586,12 @@ Small jobs that make the existing results more trustworthy.
 
 - [ ] Run `experiments/unseen.sh` in CI. It's Docker-based, so Linux only until it's ported.
 - [ ] Add native x86-64 Linux, as it has only run under emulation.
-- [x] Try `pg` with static libpq. It works on Linux, see [`examples/pg`](../examples/pg).
+- [x] Try `pg` with static libpq on Linux, macOS and Windows, see [`examples/pg`](../examples/pg).
 - [x] Make `mkdir`, `rmdir`, `unlink` and `rename` return `EROFS` from the VFS deliberately, and reading a
       directory return `EISDIR`. On Linux and macOS, as Windows can't be tested yet.
 - [x] Run `test/` on macOS, with `test/native.sh`.
-- [ ] Run `test/` on Windows.
+- [x] Run the test apps on Windows through `test/windows.sh` and CI; the Linux `experiments/unseen.sh` check remains Linux-only.
+- [ ] Run the prebuilt-runtime checks on Windows.
 - [x] Lock the directory registry and remove the fixed VFS limits, on Linux and macOS.
 - [x] Fix the `GEM_PATH` leak and make `Etc.getlogin` safe with no passwd. `RbConfig.ruby` is opt-in, with
       `koh.selfruby`.

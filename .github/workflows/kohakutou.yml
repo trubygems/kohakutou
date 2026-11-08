@@ -178,7 +178,12 @@ jobs:
           location: C:\koh-msys
           # update: true runs taskkill on everything that loads msys-2.0.dll. That includes the shell a runner was
           # started from over ssh (Git for Windows' sh), and every process the runner starts after that exits 0xC0000142.
+          # Pin base MSYS2 to its last release; per-package versions/checksums remain mutable.
+          release: true
           update: false
+          # Package versions are not pinned: MSYS2 is rolling, so release:true above is the floor.
+          # Lock further with `name=version-release` after recording pacman -Q from a known-good run.
+          # The Ruby layer key hashes the installed package list, so drift invalidates layers.
           install: >-
             make tar patch diffutils perl gzip curl
             mingw-w64-clang-aarch64-ca-certificates

@@ -72,8 +72,11 @@ inputs() {
     macos-ruby)
       grep "^$S " platform/ruby-versions; files platform/macos/build-ruby.sh ;;
     windows-ruby)
-      # A package update changes what Ruby is compiled against, so this key moves with MSYS2 until that is pinned.
-      pacman -Q | grep '^mingw-w64-clang-aarch64-'; echo "$MINGW_PREFIX"; echo "$M"
+      # Locally the layer key captures whatever MSYS2 has installed: pacman's installed package list (base
+      # runtime plus the Clang/MinGW packages) plus the prefix and work path. That records state but does not
+      # pin or checksum it; CI installs these from a rolling repository (see the workflow install lists) until
+      # the MSYS2 packages are replaced by a checksummed toolchain (SPIKE.md: pin the Windows toolchain).
+      pacman -Q | grep -E '^(msys2-|mingw-w64-clang-aarch64-)'; echo "MINGW_PREFIX=$MINGW_PREFIX"; echo "$M"
       grep "^$S " platform/ruby-versions; files platform/windows/build-ruby.sh ;;
     *-gems)
       files $D/install-gems.sh platform/hold-gems.sh ;;

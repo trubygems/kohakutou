@@ -29,6 +29,8 @@ done
 [ -d $M/gems/gems/actionpack-8.1.4.1 ] || gem $GI actionpack -v 8.1.4.1
 [ -d $M/gems/gems/tzinfo-data-1.2026.6 ] || gem $GI tzinfo-data -v 1.2026.6
 [ -d $M/gems/gems/padrino-core-0.16.0.pre4 ] || gem $GI padrino-core -v 0.16.0.pre4
+# Install pg against MSYS2 PostgreSQL 18.
+[ -d $M/gems/gems/pg-1.7.0 ] || gem $GI pg -v 1.7.0 -- --with-pg-config=/clangarm64/bin/pg_config --with-pg-include=/clangarm64/include --with-pg-lib=/clangarm64/lib
 # As in ../linux/prepare.sh. No arm64 gem is published, but only its Ruby and an unused DLL are in it.
 [ -d $M/gems/gems/ffi-1.17.4 ] || gem $GI ffi -v 1.17.4
 [ -d $M/gems/gems/pact-ffi-0.5.8.1-x64-mingw-ucrt ] || gem install --no-document --install-dir $M/gems --ignore-dependencies --platform x64-mingw-ucrt pact-ffi -v 0.5.8.1

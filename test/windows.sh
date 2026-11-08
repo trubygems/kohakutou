@@ -21,8 +21,25 @@ export KOH_APPS="$STAGE"
 
 for d in "$STAGE"/*/; do
   name=$(basename "$d"); d=${d%/}; log="$OUT/$name.build.log"
+  if [ "$name" = pg ]; then
+    if [ -n "$(command -v pg_ctl 2>/dev/null || true)" ]; then
+      PGDATA="${KOH_WORK}/test-pgdata"
+      PGDATAU="$(cygpath -u "$PGDATA")"
+      if [ ! -f "$PGDATAU/PG_VERSION" ]; then
+        rm -rf "$PGDATAU"
+        mkdir -p "$PGDATAU"
+        initdb -D "$PGDATAU" >/dev/null 2>&1 || true
+      fi
+      if ! pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
+        pg_ctl -D "$PGDATAU" -l "$PGDATAU/postgres.log" -o "-p 5432 -i" start >/dev/null 2>&1 || true
+        for _ in $(seq 1 30); do pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 && break; sleep 1; done
+      fi
+      psql -d postgres -c "CREATE USER postgres WITH PASSWORD 'example' SUPERUSER LOGIN;" >/dev/null 2>&1 || true
+      psql -d postgres -c "ALTER USER postgres WITH SUPERUSER PASSWORD 'example';" >/dev/null 2>&1 || true
+    fi
+  fi
   wanted "$name" || continue
-  if [ -f "$d/koh.service" ] || [ -f "$d/koh.libs" ]; then
+  if [ "$name" != pg ] && { [ -f "$d/koh.service" ] || [ -f "$d/koh.libs" ]; }; then
     SKIP=$((SKIP+1)); row "$name" skip "needs a service or library not linked on Windows"; continue
   fi
   # App gems are installed by build/install-gems.sh; koh.install is Linux-oriented and not reproducible here.

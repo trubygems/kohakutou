@@ -1,1 +1,1 @@
--e POSTGRES_PASSWORD=example postgres:17-alpine
+-e POSTGRES_PASSWORD=example postgres:18-alpine

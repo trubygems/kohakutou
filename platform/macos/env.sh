@@ -18,4 +18,12 @@ case "$ARCH" in x86_64) MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-13.0} ;; *) MA
 export MACOSX_DEPLOYMENT_TARGET
 M=${KOH_WORK:-$HOME/.cache/kohakutou/macos-$ARCH-$KOH_RUBY_SERIES}
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+# When this shell is a Rosetta translation (host is arm64 but uname says x86_64), /usr/bin/clang and xcrun
+# are arm64 binaries the translated shell cannot exec directly. Fall back to the native arm64 tools via arch.
+if clang --version >/dev/null 2>&1; then CLANG=clang; else CLANG="arch -arm64 /usr/bin/clang"; fi
+if xcrun --show-sdk-version >/dev/null 2>&1; then XCRUN=xcrun; else XCRUN="arch -arm64 /usr/bin/xcrun"; fi
+export CLANG XCRUN
+SDK_VERSION=$($XCRUN --show-sdk-version 2>/dev/null || echo 15.0)
+export SDK_VERSION
+
 export ARCH

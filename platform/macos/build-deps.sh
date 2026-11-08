@@ -14,7 +14,7 @@ if [ "$(cat "$D/.pins" 2>/dev/null)" = "$WANT" ]; then echo "dependencies are up
 rm -rf "$D" "$S"; mkdir -p "$D" "$S"
 unset PKG_CONFIG_PATH CPATH LIBRARY_PATH CFLAGS CPPFLAGS LDFLAGS
 export PKG_CONFIG_LIBDIR=/nonexistent
-export CC="clang -arch $ARCH"
+export CC="$CLANG -arch $ARCH"
 export CFLAGS="-arch $ARCH"
 J=$(sysctl -n hw.ncpu)
 

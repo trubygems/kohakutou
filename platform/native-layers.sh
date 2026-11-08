@@ -1,5 +1,4 @@
 #!/bin/bash
-if [ -n "${KOH_ARCH:-}" ] && [ "${KOH_ARCH}" != "$(uname -m)" ] && command -v arch >/dev/null 2>&1; then exec arch -"${KOH_ARCH}" "$0" "$@"; fi
 # Gets the macOS and Windows build trees into $KOH_WORK, each built on the one below only when no tarball exists for its
 # inputs. These can't run in a container, so where docker/layers.sh has images this has tarballs:
 #
@@ -68,7 +67,7 @@ below() {
 inputs() {
   case "$OS-$1" in
     macos-deps)
-      uname -m; echo "$MACOSX_DEPLOYMENT_TARGET"; clang --version; xcrun --show-sdk-version; echo "$M"
+      uname -m; echo "$MACOSX_DEPLOYMENT_TARGET"; clang --version; $XCRUN --show-sdk-version; echo "$M"
       files platform/macos/env.sh platform/macos/build-deps.sh platform/macos/dep-versions ;;
     macos-ruby)
       grep "^$S " platform/ruby-versions; files platform/macos/build-ruby.sh ;;

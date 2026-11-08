@@ -20,8 +20,16 @@ M=${KOH_WORK:-$HOME/.cache/kohakutou/macos-$ARCH-$KOH_RUBY_SERIES}
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 # When this shell is a Rosetta translation (host is arm64 but uname says x86_64), /usr/bin/clang and xcrun
 # are arm64 binaries the translated shell cannot exec directly. Fall back to the native arm64 tools via arch.
-if clang --version >/dev/null 2>&1; then CLANG=clang; else CLANG="arch -arm64 /usr/bin/clang"; fi
-if xcrun --show-sdk-version >/dev/null 2>&1; then XCRUN=xcrun; else XCRUN="arch -arm64 /usr/bin/xcrun"; fi
+# When targeting x86_64 from an arm64 host under Rosetta, the translated (x86_64) xcode tools and
+# their libxcrun are arm64-only and fail to load. Prefer the native arm64 toolchain there; stay native
+# when building for arm64, or when arm64 tools aren't available (a real Intel host).
+if [ "$ARCH" = x86_64 ] && arch -arm64 /usr/bin/clang --version >/dev/null 2>&1; then
+  CLANG="arch -arm64 /usr/bin/clang"
+  XCRUN="arch -arm64 /usr/bin/xcrun"
+else
+  if clang --version >/dev/null 2>&1; then CLANG=clang; else CLANG="arch -arm64 /usr/bin/clang"; fi
+  if xcrun --show-sdk-version >/dev/null 2>&1; then XCRUN=xcrun; else XCRUN="arch -arm64 /usr/bin/xcrun"; fi
+fi
 export CLANG XCRUN
 SDK_VERSION=$($XCRUN --show-sdk-version 2>/dev/null || echo 15.0)
 export SDK_VERSION

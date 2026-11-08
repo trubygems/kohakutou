@@ -17,9 +17,9 @@ if [ ! -d "ruby-$V" ]; then
 fi
 cd "ruby-$V"
 unset PKG_CONFIG_PATH
-export PKG_CONFIG_LIBDIR=/nonexistent
+export PKG_CONFIG_LIBDIR="$D/lib/pkgconfig"
 ./configure --prefix="$M/ruby" --disable-shared --disable-install-doc --with-static-linked-ext \
-  --without-gmp --with-out-ext=gdbm,readline,dbm,fiddle --with-opt-dir="$D" \
+  --without-gmp --with-out-ext=gdbm,readline,dbm,fiddle --with-opt-dir="$D" --with-openssl-dir="$D" \
   CC="clang -arch $ARCH" CFLAGS="-arch $ARCH" \
   CPPFLAGS="-arch $ARCH -I$D/include" LDFLAGS="-arch $ARCH -L$D/lib" \
   ac_cv_func_dup3=no ac_cv_func_pipe2=no > "$M/configure.log"

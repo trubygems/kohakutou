@@ -9,6 +9,8 @@ set -e
 K=$(cd "$(dirname "$0")/../.." && pwd); . "$K/platform/macos/env.sh"; D=$M/deps
 mkdir -p "$M"
 sh "$K/platform/macos/build-deps.sh"
+echo "deps openssl headers: $(ls "$D/include/openssl" 2>/dev/null | wc -l)"
+echo "deps libssl: $(ls "$D/lib/libssl.a" 2>/dev/null)"
 cd "$M"
 if [ ! -d "ruby-$V" ]; then
   curl -fsSL "https://cache.ruby-lang.org/pub/ruby/$KOH_RUBY_SERIES/ruby-$V.tar.gz" -o r.tgz
@@ -25,4 +27,9 @@ export PKG_CONFIG_LIBDIR="$D/lib/pkgconfig"
   ac_cv_func_dup3=no ac_cv_func_pipe2=no > "$M/configure.log"
 make -j"$(sysctl -n hw.ncpu)" > "$M/make.log" 2>&1 || { tail -25 "$M/make.log"; exit 1; }
 make install > "$M/install.log" 2>&1 || { tail -30 "$M/install.log"; exit 1; }
-"$M/ruby/bin/ruby" -v -ropenssl -rzlib -ryaml -e 'puts OpenSSL::OPENSSL_VERSION'
+if ! "$M/ruby/bin/ruby" -v -ropenssl -rzlib -ryaml -e 'puts OpenSSL::OPENSSL_VERSION'; then
+  echo "ERROR: Ruby did not build with OpenSSL"
+  echo "make.log openssl lines:"; grep -i "openssl\|configuring" "$M/make.log" | head -40
+  echo "install.log tail:"; tail -20 "$M/install.log"
+  exit 1
+fi

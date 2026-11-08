@@ -41,7 +41,7 @@ step zlib make -j"$J" install
 
 # Its config.sub is from 2018 and doesn't know arm64.
 unpack yaml
-step yaml ./configure --prefix="$D" --disable-shared --enable-static --build="$(uname -m | sed s/arm64/aarch64/)-apple-darwin" --host="$(echo "$ARCH" | sed s/arm64/aarch64/)-apple-darwin"
+step yaml ./configure --prefix="$D" --disable-shared --enable-static --build="$(echo "$ARCH" | sed s/arm64/aarch64/)-apple-darwin"
 step yaml make -j"$J" install
 
 # The same features the sqlite3 gem turns on when it builds its own copy. The shell runs a test's koh.dbsql.

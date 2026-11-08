@@ -31,7 +31,7 @@ sh $K/platform/macos/install-gems.sh
 cd $RB; mkdir -p $M/out
 RUBYARCH=$(ruby -e 'print RbConfig::CONFIG["arch"]')
 INC="-I$RB -I$RB/include -I$RB/.ext/include/$RUBYARCH -I$RB/include/ruby -I$D/include -I$W"
-clang -O2 -Wall -c $K/runtime/vfs.c -o $W/vfs.o -I$D/include
+clang -arch $ARCH -O2 -Wall -c $K/runtime/vfs.c -o $W/vfs.o -I$D/include
 nm -gU $W/vfs.o | sed -n 's/.* T _\([^$]*\).*/\1/p' | LC_ALL=C sort -u > $W/vfs.names
 drop_stdlib_ext() {
   sym=$(sed -n "s#.*init(\(Init_[A-Za-z0-9_]*\), \"$1\").*#\1#p" $W/extinit.c)
@@ -88,13 +88,13 @@ build_app() {
 
   echo "gem libs:$GEMLIBS"
   printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void koh_register_static_exts(void){%s}\n' "$DECL" "$REG" > $W/static_exts.h
-  clang -O2 $INC -c $W/extinit.c -o $W/extinit.o
-  clang -O2 $INC -c $K/runtime/stub.c -o $W/stub.o
+  clang -arch $ARCH -O2 $INC -c $W/extinit.c -o $W/extinit.o
+  clang -arch $ARCH -O2 $INC -c $K/runtime/stub.c -o $W/stub.o
   DLLIBS=""; : > $W/$name.link.log
   if [ -f $app/koh.static ]; then
     $PACK dltable $W/$name.dltable.c $L nm < $app/koh.static
-    clang -O2 -Wall -c $K/runtime/cdl.c -o $W/cdl.o
-    clang -O2 -w -c $W/$name.dltable.c -o $W/$name.dltable.o
+    clang -arch $ARCH -O2 -Wall -c $K/runtime/cdl.c -o $W/cdl.o
+    clang -arch $ARCH -O2 -w -c $W/$name.dltable.c -o $W/$name.dltable.o
     GEMS=""; for a in $EXTA; do GEMS="$GEMS -force_load $a"; done
     ld -r -arch $ARCH -platform_version macos $MACOSX_DEPLOYMENT_TARGET $(xcrun --show-sdk-version) -o $W/$name.gems.o $W/cdl.o $W/$name.dltable.o $GEMS \
       -unexported_symbol _dlopen -unexported_symbol _dlsym -unexported_symbol _dlerror -unexported_symbol _dlclose 2>> $W/$name.link.log
@@ -112,7 +112,7 @@ build_app() {
     $PACK pack --gems $M/gems --app $app --out $W/$name.db --skip-file $W/$name.skip $PACK_OPTS
     [ ! -f $app/koh.dbsql ] || sqlite3 $W/$name.db < $app/koh.dbsql  # a test changing what's packed
   fi
-  clang -O2 -L$D/lib -Wl,-dead_strip -Wl,-sectcreate,__KOH,__db,$W/$name.db -Wl,-map,$W/$name.map -o $M/out/$name \
+  clang -arch $ARCH -O2 -L$D/lib -Wl,-dead_strip -Wl,-sectcreate,__KOH,__db,$W/$name.db -Wl,-map,$W/$name.map -o $M/out/$name \
     $W/vfs.o $W/extinit.o $W/stub.o $ALLA $EXTA $GEMLIBS $DLLIBS enc/encinit.o enc/libenc.a enc/libtrans.a $(ruby -e 'print RbConfig::CONFIG["LIBRUBY_A"]') \
     -lssl -lcrypto -lyaml -lz -lsqlite3 $(ruby -e 'print RbConfig::CONFIG["LIBS"]') -lm -lpthread -ldl -lobjc -framework CoreFoundation 2>> $W/$name.link.log \
     || { cat $W/$name.link.log; exit 1; }

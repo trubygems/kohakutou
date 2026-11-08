@@ -1,1 +1,1 @@
-# Platform-specific pg libraries are applied by platform/*/build.sh.
+-lpgcommon_shlib -lpgport_shlib

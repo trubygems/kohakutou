@@ -125,6 +125,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Clear stale macOS build for the target arch
+        run: rm -rf "$KOH_WORK/deps" "$KOH_WORK/ruby" "$KOH_WORK/ruby-"* "$KOH_WORK/gems" "$KOH_WORK/static-libs"
+
       # Fetched when published, otherwise built. Only main publishes, as later runs trust these layers.
       - name: Get Ruby, gems and the runtime
         env:

@@ -45,7 +45,7 @@ if [ -n "${MSYSTEM:-}" ]; then
   # A runner may point these at a file only its own shell can see.
   unset SSL_CERT_FILE CURL_CA_BUNDLE
 else
-  OS=macos; PLATFORM=macos-$(uname -m); LAYERS="deps ruby gems runtime"
+  OS=macos; PLATFORM=macos-${KOH_ARCH:-$(uname -m)}; LAYERS="deps ruby gems runtime"
   K=$(pwd); . platform/macos/env.sh
 fi
 S=$KOH_RUBY_SERIES; D=platform/$OS; TMP=$M/.layer-tmp

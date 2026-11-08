@@ -29,8 +29,8 @@ set -e
 W=$M/w; L=$M/static-libs; mkdir -p $W
 sh $K/platform/macos/install-gems.sh
 cd $RB; mkdir -p $M/out
-ARCH=$(ruby -e 'print RbConfig::CONFIG["arch"]')
-INC="-I$RB -I$RB/include -I$RB/.ext/include/$ARCH -I$RB/include/ruby -I$D/include -I$W"
+RUBYARCH=$(ruby -e 'print RbConfig::CONFIG["arch"]')
+INC="-I$RB -I$RB/include -I$RB/.ext/include/$RUBYARCH -I$RB/include/ruby -I$D/include -I$W"
 clang -O2 -Wall -c $K/runtime/vfs.c -o $W/vfs.o -I$D/include
 nm -gU $W/vfs.o | sed -n 's/.* T _\([^$]*\).*/\1/p' | LC_ALL=C sort -u > $W/vfs.names
 drop_stdlib_ext() {
@@ -96,12 +96,12 @@ build_app() {
     clang -O2 -Wall -c $K/runtime/cdl.c -o $W/cdl.o
     clang -O2 -w -c $W/$name.dltable.c -o $W/$name.dltable.o
     GEMS=""; for a in $EXTA; do GEMS="$GEMS -force_load $a"; done
-    ld -r -arch $(uname -m) -platform_version macos $MACOSX_DEPLOYMENT_TARGET $(xcrun --show-sdk-version) -o $W/$name.gems.o $W/cdl.o $W/$name.dltable.o $GEMS \
+    ld -r -arch $ARCH -platform_version macos $MACOSX_DEPLOYMENT_TARGET $(xcrun --show-sdk-version) -o $W/$name.gems.o $W/cdl.o $W/$name.dltable.o $GEMS \
       -unexported_symbol _dlopen -unexported_symbol _dlsym -unexported_symbol _dlerror -unexported_symbol _dlclose 2>> $W/$name.link.log
     EXTA=$W/$name.gems.o
     # Only the exported names stay visible, as a library can bundle a dependency Ruby also defines.
     sed s/^/_/ $W/$name.dltable.c.syms > $W/$name.exports
-    ld -r -arch $(uname -m) -platform_version macos $MACOSX_DEPLOYMENT_TARGET $(xcrun --show-sdk-version) -o $W/$name.static.o -exported_symbols_list $W/$name.exports \
+    ld -r -arch $ARCH -platform_version macos $MACOSX_DEPLOYMENT_TARGET $(xcrun --show-sdk-version) -o $W/$name.static.o -exported_symbols_list $W/$name.exports \
       $(sed "s/^/-u /" $W/$name.exports) $(awk "!/^#/ {print \"$L/lib\" \$1 \".a\"}" $app/koh.static) 2>> $W/$name.link.log
     # What a Rust static library expects of the system.
     DLLIBS="$W/$name.static.o -liconv -lc++ -framework Security -framework SystemConfiguration -framework IOKit"

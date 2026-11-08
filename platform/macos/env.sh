@@ -4,13 +4,18 @@
 #   MACOSX_DEPLOYMENT_TARGET  the oldest macOS to build for, or KOH_MACOS_MIN. arm64 Macs start at 11. x86-64 stays
 #           at 13 until a runner that old can show an older target works. Under Rosetta, uname says x86_64.
 #   PATH    the system's directories only
+#   ARCH    the architecture to build for, from KOH_ARCH if set (Rosetta pass-through) or uname -m.
 export KOH_RUBY_SERIES=${KOH_RUBY_SERIES:-4.0}
 V=$(awk -v s="$KOH_RUBY_SERIES" '$1 == s { print $2 }' "$K/platform/ruby-versions")
 SHA=$(awk -v s="$KOH_RUBY_SERIES" '$1 == s { print $3 }' "$K/platform/ruby-versions")
 [ -n "$V" ] || { echo "KOH_RUBY_SERIES=$KOH_RUBY_SERIES isn't in platform/ruby-versions" >&2; exit 1; }
-case $(uname -m) in x86_64) MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-13.0} ;; *) MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-11.0} ;; esac
+ARCH=${KOH_ARCH:-$(uname -m)}
+case "$ARCH" in
+  x86_64|arm64) ;;
+  *) echo "KOH_ARCH=$ARCH isn't x86_64 or arm64" >&2; exit 1 ;;
+esac
+case "$ARCH" in x86_64) MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-13.0} ;; *) MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-11.0} ;; esac
 export MACOSX_DEPLOYMENT_TARGET
-M=${KOH_WORK:-$HOME/.cache/kohakutou/macos-$(uname -m)-$KOH_RUBY_SERIES}
-# Only what comes with macOS and Xcode's command line tools. Ruby's configure records the tools it finds in rbconfig,
-# which ships in the binaries, and a library found through another package manager would tie them to this machine.
+M=${KOH_WORK:-$HOME/.cache/kohakutou/macos-$ARCH-$KOH_RUBY_SERIES}
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export ARCH

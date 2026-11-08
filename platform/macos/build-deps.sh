@@ -52,7 +52,7 @@ step sqlite make -j"$J" install
 
 # The Mac's own CA bundle is /etc/ssl/cert.pem, so look there and not under the build directory.
 unpack openssl
-step openssl ./Configure "darwin64-$(uname -m)-cc" no-shared no-module no-legacy no-engine no-apps no-tests no-docs \
+step openssl env CFLAGS="-arch $ARCH" LDFLAGS="-arch $ARCH" ./Configure "darwin64-$ARCH-cc" no-shared no-module no-legacy no-engine no-apps no-tests no-docs \\
   --prefix="$D" --libdir=lib --openssldir=/etc/ssl
 step openssl make -j"$J"
 step openssl make install_sw

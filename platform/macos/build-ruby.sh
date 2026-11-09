@@ -27,6 +27,9 @@ export PKG_CONFIG_LIBDIR="$D/lib/pkgconfig"
   ac_cv_func_dup3=no ac_cv_func_pipe2=no > "$M/configure.log"
 make -j"$(sysctl -n hw.ncpu)" > "$M/make.log" 2>&1 || { tail -25 "$M/make.log"; exit 1; }
 make install > "$M/install.log" 2>&1 || { tail -30 "$M/install.log"; exit 1; }
+RB_CONFIG=$(find "$M/ruby/lib/ruby" -name rbconfig.rb | head -1)
+[ -n "$RB_CONFIG" ] || { echo "ERROR: installed rbconfig.rb not found" >&2; exit 1; }
+cat "$K/platform/macos/rbconfig_patch.rb" >> "$RB_CONFIG"
 if ! "$M/ruby/bin/ruby" -v -ropenssl -rzlib -ryaml -e 'puts OpenSSL::OPENSSL_VERSION'; then
   echo "ERROR: Ruby did not build with OpenSSL"
   echo "installed openssl files:"; find "$M/ruby" -name 'openssl*' -print

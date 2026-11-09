@@ -1,0 +1,29 @@
+name: Rosetta sanity
+
+on:
+  workflow_dispatch:
+
+jobs:
+  native-arm64:
+    runs-on: macos-latest
+    steps:
+      - run: |
+          cat > hello.c <<'C'
+          #include <stdio.h>
+          int main(){ puts("hello native arm64"); return 0; }
+          C
+          /usr/bin/clang -arch arm64 hello.c -o hello-arm64
+          ./hello-arm64
+          file hello-arm64
+
+  rosetta-x86_64:
+    runs-on: macos-latest
+    steps:
+      - run: |
+          cat > hello.c <<'C'
+          #include <stdio.h>
+          int main(){ puts("hello rosetta x86_64"); return 0; }
+          C
+          arch -x86_64 /usr/bin/clang -arch x86_64 hello.c -o hello-x86_64
+          arch -x86_64 ./hello-x86_64
+          file hello-x86_64

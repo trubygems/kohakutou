@@ -24,6 +24,6 @@ jobs:
           #include <stdio.h>
           int main(){ puts("hello rosetta x86_64"); return 0; }
           C
-          arch -x86_64 /usr/bin/clang -arch x86_64 hello.c -o hello-x86_64
+          /usr/bin/clang -arch x86_64 hello.c -o hello-x86_64
           arch -x86_64 ./hello-x86_64
           file hello-x86_64

@@ -6,6 +6,7 @@
 # target. Ruby calls these without checking, so on an older macOS they jump to null. Telling configure they're
 # missing makes Ruby use its fallbacks. build.sh fails on any weak import, so a new SDK can't add one unnoticed.
 set -e
+unset RUBYOPT RUBYLIB
 K=$(cd "$(dirname "$0")/../.." && pwd); . "$K/platform/macos/env.sh"; D=$M/deps
 mkdir -p "$M"
 sh "$K/platform/macos/build-deps.sh"

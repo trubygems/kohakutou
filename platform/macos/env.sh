@@ -18,6 +18,7 @@ case "$ARCH" in x86_64) MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-12.2} ;; *) MA
 export MACOSX_DEPLOYMENT_TARGET
 M=${KOH_WORK:-$HOME/.cache/kohakutou/macos-$ARCH-$KOH_RUBY_SERIES}
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+unset RUBYOPT RUBYLIB
 # When this shell is a Rosetta translation (host is arm64 but uname says x86_64), /usr/bin/clang and xcrun
 # are arm64 binaries the translated shell cannot exec directly. Fall back to the native arm64 tools via arch.
 # When targeting x86_64 from an arm64 host under Rosetta, the translated (x86_64) xcode tools and

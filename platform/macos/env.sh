@@ -37,5 +37,16 @@ export SDK_VERSION
 # toolchain runs under Rosetta for an x86_64 build.
 SDK_PATH=$($XCRUN --show-sdk-path 2>/dev/null || true)
 if [ -n "$SDK_PATH" ]; then export SDKROOT=$SDK_PATH; fi
+D=$M/deps
+mkdir -p "$D/bin" 2>/dev/null || true
+if [ ! -x "$D/bin/xcrun" ]; then
+  if [ "$ARCH" = x86_64 ] && arch -arm64 /usr/bin/xcrun --version >/dev/null 2>&1; then
+    printf '#!/bin/sh\nexec arch -arm64 /usr/bin/xcrun "$@"\n' > "$D/bin/xcrun"
+  else
+    printf '#!/bin/sh\nexec /usr/bin/xcrun "$@"\n' > "$D/bin/xcrun"
+  fi
+  chmod +x "$D/bin/xcrun" 2>/dev/null || true
+fi
+export PATH="$M/deps/bin:$PATH"
 
 export ARCH

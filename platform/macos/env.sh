@@ -17,6 +17,10 @@ esac
 case "$ARCH" in x86_64) MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-12.2} ;; *) MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-12.2} ;; esac
 export MACOSX_DEPLOYMENT_TARGET
 M=${KOH_WORK:-$HOME/.cache/kohakutou/macos-$ARCH-$KOH_RUBY_SERIES}
+# Full Xcode has a universal libxcrun, so Rosetta can invoke xcrun for x86_64 gem builds.
+if [ "$ARCH" = x86_64 ] && [ -d /Applications/Xcode.app/Contents/Developer ]; then
+  export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+fi
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 unset RUBYOPT RUBYLIB
 # When this shell is a Rosetta translation (host is arm64 but uname says x86_64), /usr/bin/clang and xcrun

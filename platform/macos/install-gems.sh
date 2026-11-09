@@ -28,7 +28,7 @@ printf '#!/bin/sh\nexec /usr/bin/tar -cf - "@$1"\n' > $D/bin/xzcat; chmod +x $D/
 }
 echo "which xcrun: $(which -a xcrun)"
 echo "xcrun version:"; xcrun --version 2>&1 | head -3
-[ -d $M/gems/gems/sqlite3-2.10.2 ] || MAKE="arch -arm64 /usr/bin/make" CC="$CLANG -arch $ARCH ${SDKROOT:+-isysroot $SDKROOT}" $GI sqlite3 -v 2.10.2 -- --enable-system-libraries --with-sqlite3-dir=$D`
+[ -d $M/gems/gems/sqlite3-2.10.2 ] || CC="$CLANG -arch $ARCH ${SDKROOT:+-isysroot $SDKROOT}" $GI sqlite3 -v 2.10.2 -- --enable-system-libraries --with-sqlite3-dir=$D
 [ -d $M/gems/gems/pact_broker-client-1.78.0 ] || $GI pact_broker-client:1.78.0
 ls $M/gems/gems/nokogiri-*/ports/*/libxml2/*/lib/libxml2.a >/dev/null 2>&1 || $GI --force nokogiri -v 1.19.7 -- --disable-clean
 [ -d $M/gems/gems/pact_broker-2.122.0 ] || $GI puma:8.0.2 pact_broker:2.122.0

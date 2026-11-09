@@ -14,7 +14,7 @@ case "$ARCH" in
   x86_64|arm64) ;;
   *) echo "KOH_ARCH=$ARCH isn't x86_64 or arm64" >&2; exit 1 ;;
 esac
-case "$ARCH" in x86_64) MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-12.0} ;; *) MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-12.0} ;; esac
+case "$ARCH" in x86_64) MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-12.2} ;; *) MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-12.2} ;; esac
 export MACOSX_DEPLOYMENT_TARGET
 M=${KOH_WORK:-$HOME/.cache/kohakutou/macos-$ARCH-$KOH_RUBY_SERIES}
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin

@@ -4,6 +4,12 @@
 K=$(cd "$(dirname "$0")/../.." && pwd)
 . "$K/platform/macos/env.sh"; D=$M/deps
 export PATH=$M/ruby/bin:$D/bin:$PATH PKG_CONFIG_LIBDIR=/nonexistent
+# Native extensions invoke xcrun/make, which must run through the native arm64 toolchain under Rosetta.
+if [ "$ARCH" = x86_64 ] && arch -arm64 /usr/bin/make >/dev/null 2>&1; then
+  export MAKE="arch -arm64 /usr/bin/make"
+else
+  export MAKE="make"
+fi
 GI="gem install --no-document --install-dir $M/gems --platform ruby"
 set -e
 [ "$(ruby -e 'print RUBY_VERSION')" = "$V" ] || { echo "$M/ruby isn't Ruby $V, so run build-ruby.sh or use another KOH_WORK"; exit 1; }
@@ -20,7 +26,9 @@ printf '#!/bin/sh\nexec /usr/bin/tar -cf - "@$1"\n' > $D/bin/xzcat; chmod +x $D/
   fi
   chmod +x $D/bin/xcrun
 }
-[ -d $M/gems/gems/sqlite3-2.10.2 ] || $GI sqlite3 -v 2.10.2 -- --enable-system-libraries --with-sqlite3-dir=$D
+echo "which xcrun: $(which -a xcrun)"
+echo "xcrun version:"; xcrun --version 2>&1 | head -3
+[ -d $M/gems/gems/sqlite3-2.10.2 ] || MAKE="arch -arm64 /usr/bin/make" CC="$CLANG -arch $ARCH ${SDKROOT:+-isysroot $SDKROOT}" $GI sqlite3 -v 2.10.2 -- --enable-system-libraries --with-sqlite3-dir=$D`
 [ -d $M/gems/gems/pact_broker-client-1.78.0 ] || $GI pact_broker-client:1.78.0
 ls $M/gems/gems/nokogiri-*/ports/*/libxml2/*/lib/libxml2.a >/dev/null 2>&1 || $GI --force nokogiri -v 1.19.7 -- --disable-clean
 [ -d $M/gems/gems/pact_broker-2.122.0 ] || $GI puma:8.0.2 pact_broker:2.122.0

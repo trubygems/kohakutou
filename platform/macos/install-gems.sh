@@ -4,6 +4,8 @@
 K=$(cd "$(dirname "$0")/../.." && pwd)
 . "$K/platform/macos/env.sh"; D=$M/deps
 export PATH=$M/ruby/bin:$D/bin:$PATH PKG_CONFIG_LIBDIR=/nonexistent
+# Patch macOS Ruby rbconfig at runtime so native extension Makefiles use xcrun from PATH instead of an absolute /usr/bin/xcrun.
+export RUBYOPT=-r$K/platform/macos/rbconfig_patch.rb
 # Native extensions invoke xcrun/make, which must run through the native arm64 toolchain under Rosetta.
 if [ "$ARCH" = x86_64 ] && arch -arm64 /usr/bin/make >/dev/null 2>&1; then
   export MAKE="arch -arm64 /usr/bin/make"

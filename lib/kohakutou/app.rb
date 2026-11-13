@@ -13,6 +13,7 @@ module Kohakutou
       'bin' => [String],                   # the file to run, relative to the app, instead of main.rb
       'ruby' => [String],                  # the Rubies it runs on, as a gem requirement such as '~> 4.0'
       'exclude' => [Array],                # gems to leave out, with whatever only they needed
+      'without' => [Array],                # Gemfile groups to leave out, by default development and test
       'trim' => [TrueClass, FalseClass],   # as --trim
       'compress' => [TrueClass, FalseClass] # as --compress
     }.freeze
@@ -31,6 +32,7 @@ module Kohakutou
     def bin = @config['bin']
     def entry? = has?(bin || 'main.rb')
     def exclude = @config.fetch('exclude', []).map(&:to_s)
+    def without = @config.fetch('without', %w[development test]).map(&:to_s)
     def settings = %w[trim compress].select { |k| @config.key?(k) }.to_h { |k| [k.to_sym, @config[k]] }
 
     # The full names of the gems to pack, which have to be installed in gem_home.
@@ -48,6 +50,7 @@ module Kohakutou
 
     def resolved? = !lockfile.nil?
     def remotes = lockfile ? lockfile.remotes : []
+    def verify(full_name, gem_path) = lockfile&.verify(full_name, gem_path)
 
     private
 
@@ -55,7 +58,7 @@ module Kohakutou
 
     def lockfile
       return unless has?('Gemfile.lock')
-      @lockfile ||= Lockfile.new("#{dir}/Gemfile.lock", exclude: exclude)
+      @lockfile ||= Lockfile.new("#{dir}/Gemfile.lock", exclude: exclude, without: without)
     end
 
     def roots

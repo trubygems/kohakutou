@@ -21,7 +21,10 @@ fi
 cd "ruby-$V"
 unset PKG_CONFIG_PATH
 export PKG_CONFIG_LIBDIR="$D/lib/pkgconfig"
-./configure --prefix="$M/ruby" --disable-shared --disable-install-doc --disable-dtrace --with-static-linked-ext \
+# From a native shell on another architecture (arm64 building x86_64), say which one, or configure takes the
+# shell's. The compiler runs natively and only miniruby and the tests are translated.
+[ "$(uname -m)" = "$ARCH" ] || WITH_ARCH=--with-arch=$ARCH
+./configure $WITH_ARCH --prefix="$M/ruby" --disable-shared --disable-install-doc --disable-dtrace --with-static-linked-ext \
   --without-gmp --with-out-ext=gdbm,readline,dbm,fiddle --with-opt-dir="$D" --with-openssl-dir="$D" \
   CC="$CLANG -arch $ARCH ${SDKROOT:+-isysroot $SDKROOT}" CFLAGS="-arch $ARCH ${SDKROOT:+-isysroot $SDKROOT}" \
   CPPFLAGS="-arch $ARCH -I$D/include ${SDKROOT:+-isysroot $SDKROOT}" LDFLAGS="-arch $ARCH -L$D/lib ${SDKROOT:+-isysroot $SDKROOT}" \

@@ -172,7 +172,7 @@ jobs:
 
   windows:
     if: ${{ !inputs.only || inputs.only == 'windows' }}
-    name: windows-arm64-ruby-${{ matrix.ruby }}
+    name: windows-${{ matrix.arch }}-ruby-${{ matrix.ruby }}
     runs-on: windows-11-arm
     timeout-minutes: 150
     permissions:
@@ -182,10 +182,13 @@ jobs:
       fail-fast: false
       matrix:
         ruby: ['4.0', '3.4']
+        # x64 is cross-built with llvm-mingw (platform/windows/env.sh) and runs under Prism for the tests.
+        arch: [arm64, x64]
     env:
       KOH_RUBY_SERIES: ${{ matrix.ruby }}
+      KOH_ARCH: ${{ matrix.arch }}
       # Fixed, as the gems' Makefiles hold this path.
-      KOH_WORK: C:/koh-${{ matrix.ruby }}
+      KOH_WORK: C:/koh-${{ matrix.arch == 'x64' && 'x64-' || '' }}${{ matrix.ruby }}
     defaults:
       run:
         shell: msys2 {0}
@@ -206,7 +209,7 @@ jobs:
           # Lock further with `name=version-release` after recording pacman -Q from a known-good run.
           # The Ruby layer key hashes the installed package list, so drift invalidates layers.
           install: >-
-            make tar patch diffutils perl gzip curl
+            make tar patch diffutils perl gzip curl unzip
             mingw-w64-clang-aarch64-ca-certificates
             mingw-w64-clang-aarch64-clang
             mingw-w64-clang-aarch64-lld
@@ -222,6 +225,7 @@ jobs:
             mingw-w64-clang-aarch64-libxml2
             mingw-w64-clang-aarch64-libxslt
             mingw-w64-clang-aarch64-postgresql
+            mingw-w64-clang-aarch64-ruby
 
       # Fetched when published, otherwise built. Only main publishes, as later runs trust these layers.
       - name: Get Ruby and gems
@@ -235,7 +239,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: kohakutou-windows-arm64-ruby-${{ matrix.ruby }}-logs
+          name: kohakutou-windows-${{ matrix.arch }}-ruby-${{ matrix.ruby }}-logs
           path: ${{ env.KOH_WORK }}/*.log
           if-no-files-found: ignore
 
@@ -251,7 +255,7 @@ jobs:
         run: bash platform/windows/build.sh
 
       - name: Measure the binaries
-        run: sh platform/sizes.sh windows-arm64-ruby-${{ matrix.ruby }} "$(cygpath -u "$KOH_WORK")/out"
+        run: sh platform/sizes.sh windows-${{ matrix.arch }}-ruby-${{ matrix.ruby }} "$(cygpath -u "$KOH_WORK")/out"
 
       - name: Examples and tests
         run: bash test/windows.sh
@@ -268,6 +272,6 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: kohakutou-pact-broker-windows-arm64-ruby-${{ matrix.ruby }}
+          name: kohakutou-pact-broker-windows-${{ matrix.arch }}-ruby-${{ matrix.ruby }}
           path: ${{ env.KOH_WORK }}/out/
           if-no-files-found: error

@@ -31,9 +31,16 @@ static void use_db(unsigned char *m,unsigned long long n,time_t mtime){
   sqlite3 *db; unsigned long expected, got;
   if(n < 72) die("no code db");
   expected = (unsigned long)m[68] << 24 | (unsigned long)m[69] << 16 | (unsigned long)m[70] << 8 | (unsigned long)m[71];
-  got = crc32(0, m, 68);
-  got = crc32(got, m + 72, n - 72);
-  if (got != expected) die("the packed database is damaged: its checksum doesn't match");
+  /* Apple silicon checks each page against the code signature, which covers the section, as it faults in, so the CRC
+     would only touch every page at start for nothing. KOH_VERIFY=1 runs it anyway. */
+#if defined(__APPLE__) && defined(__arm64__)
+  if (getenv("KOH_VERIFY"))
+#endif
+  {
+    got = crc32(0, m, 68);
+    got = crc32(got, m + 72, n - 72);
+    if (got != expected) die("the packed database is damaged: its checksum doesn't match");
+  }
   if(sqlite3_open_v2(":memory:",&db,SQLITE_OPEN_READWRITE,0)) die("sqlite open");
   if(sqlite3_deserialize(db,"main",m,n,n,SQLITE_DESERIALIZE_READONLY)) die("deserialize");
   koh_vfs_mtime=mtime; koh_vfs_db=db; koh_vfs_index();

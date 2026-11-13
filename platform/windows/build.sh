@@ -1,5 +1,5 @@
 #!/bin/bash
-# Native Windows build, run in an MSYS2 CLANGARM64 shell, after ./build-ruby.sh or ../native-layers.sh ensure.
+# Windows build, run in an MSYS2 CLANGARM64 shell for KOH_ARCH (see env.sh), after ./build-ruby.sh or ../native-layers.sh ensure.
 # Binaries go to $KOH_WORK/out. Takes KOH_TRIM, KOH_Z, KOH_CA and KOH_DEBUG as ../linux/build.sh does, and APPS, default "client broker pactffi".
 #
 # What differs from ../linux/build.sh:
@@ -17,7 +17,8 @@ PACK_OPTS="--skip-ext dll,exe,lib,def"
 unset GEM_HOME GEM_PATH RUBYOPT RUBYLIB
 # A runner may point these at a file only its own shell can see; this MSYS2 has its own /tmp and its own CA bundle.
 unset SSL_CERT_FILE CURL_CA_BUNDLE
-export PATH=$(cygpath -u "$M")/ruby/bin:/clangarm64/bin:/usr/bin:$PATH
+. "$(cygpath -u "$HERE")/env.sh"
+export PATH=$(cygpath -u "$M")/ruby/bin:$KOH_PATH:/usr/bin:$PATH
 set -e
 set -x
 echo 'ruby eval test:'; ruby -e 'puts :ok' || true
@@ -27,21 +28,18 @@ echo "ruby interpreter:"; command -v ruby || true; ruby -v || true
 echo "ruby dependencies:"
 cygcheck "$M/ruby/bin/ruby.exe" 2>&1 | head -40 || true
 echo "mingw bin on PATH:"
-command -v clang || true
+command -v $CC || true
 W=$M/w; L=$M/static-libs; mkdir -p $W $M/out
 bash $HERE/install-gems.sh
 cd $RB
 ARCH=$(ruby -r rbconfig -e 'print RbConfig::CONFIG["arch"]')
 INC="-I$RB -I$RB/include -I$RB/.ext/include/$ARCH -I$W"  # not include/ruby: its io.h would shadow the CRT's
-WRAPS=""
-for f in CreateFileW CreateDirectoryW CloseHandle GetFileType GetFileInformationByHandle GetFileInformationByHandleEx GetFinalPathNameByHandleW \
-  DeviceIoControl GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFullPathNameW GetCurrentDirectoryW _wchdir _wopen _wfopen; do
-  WRAPS="$WRAPS -Wl,--wrap=__imp_$f"
-done
-WRAPS="$WRAPS -Wl,--wrap=_wchdir -Wl,--wrap=_wopen"
 # Without these the headers say dllimport, and lld won't pull such a symbol out of a static library.
 STATIC_DEFS="-DLIBXML_STATIC -DLIBXSLT_STATIC -DLIBEXSLT_STATIC -DYAML_DECLARE_STATIC"
-clang -O2 -Wall -c $HERE/vfs.c -o $W/vfs.o
+$CC -O2 -Wall -c $HERE/vfs.c -o $W/vfs.o
+# Every __wrap_ that vfs.c defines, as on Linux, so a new wrapper can't be left out of the link.
+WRAPS=$(llvm-nm -g $W/vfs.o | sed -n 's/.* [TD] __wrap_\(.*\)/-Wl,--wrap=\1/p' | LC_ALL=C sort | tr '\n' ' ')
+[ -n "$WRAPS" ] || { echo "vfs.o defines no wrappers"; exit 1; }
 drop_stdlib_ext() {
   sym=$(sed -n "s#.*init(\(Init_[A-Za-z0-9_]*\), \"$1\").*#\1#p" $W/extinit.c)
   [ -n "$sym" ] || return 0
@@ -63,6 +61,10 @@ build_app() {
       d=$(dirname $conf)
       if [ ! -f "$d/Makefile" ]; then echo "extconf $g $conf"; ( cd "$d" && ruby extconf.rb ) || { echo "extconf failed: $d"; exit 1; }; fi
       T=$(sed -n 's/^TARGET = //p' $d/Makefile); P=$(sed -n 's#^target_prefix = /\{0,1\}##p' $d/Makefile)
+      # The VFS links libsqlite3; a gem vendoring its own would put a second copy, and second symbols, in the binary.
+      if [ "$T" = sqlite3_native ] && ! grep -q '^LIBS = .*-lsqlite3' $d/Makefile; then
+        echo "$g builds its own SQLite. Install it with -- --enable-system-libraries so it shares the runtime's."; exit 1
+      fi
       [ -n "$T" ] || { echo "no native code on Windows: $g"; continue; }  # nio4r has a pure Ruby engine and a dummy Makefile
       if [ "$T" = prism ]; then echo "stdlib keeps: $g"; echo "$g" >> $W/$name.skip; continue; fi
       drop_stdlib_ext "${P:+$P/}$T"
@@ -82,15 +84,15 @@ build_app() {
 
   echo "gem libs:$GEMLIBS"
   printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void koh_register_static_exts(void){%s}\n' "$DECL" "$REG" > $W/static_exts.h
-  clang -O2 $INC -c $W/extinit.c -o $W/extinit.o
-  clang -O2 $INC -c $HERE/stub.c -o $W/stub.o
+  $CC -O2 $INC -c $W/extinit.c -o $W/extinit.o
+  $CC -O2 $INC -c $HERE/stub.c -o $W/stub.o
   DLOBJ=""; DLWRAP=""; DLLIBS=""; RENAMED=""
   if [ -f $app/koh.static ]; then
     $PACK dltable $W/$name.dltable.c $L llvm-nm < $app/koh.static
     tr -d "\r" < $W/$name.dltable.c.syms > $W/$name.syms
-    clang -O2 -Wall -c $K/runtime/cdl.c -o $W/cdl.o
-    clang -O2 -w -c $W/$name.dltable.c -o $W/$name.dltable.o
-    clang -O2 -Wall -c $HERE/msvcshim.c -o $W/msvcshim.o
+    $CC -O2 -Wall -c $K/runtime/cdl.c -o $W/cdl.o
+    $CC -O2 -w -c $W/$name.dltable.c -o $W/$name.dltable.o
+    $CC -O2 -Wall -c $HERE/msvcshim.c -o $W/msvcshim.o
     DLOBJ="$W/cdl.o $W/msvcshim.o $W/$name.dltable.o"
     DLWRAP="-Wl,--wrap=__imp_LoadLibraryExA -Wl,--wrap=__imp_GetProcAddress -Wl,--wrap=__imp_FreeLibrary"
     # A library can bundle a dependency Ruby also defines. lld has no relocatable link to hide it with,
@@ -109,11 +111,11 @@ build_app() {
       o=$W/rn/$(echo $a | tr /: __); llvm-objcopy --redefine-syms=$W/$name.rename $a $o; RENAMED="$RENAMED $o"
     done
     # An MSVC library asks for this by name. mingw-w64 calls the same aliases moldname.
-    cp $(cygpath -m $MINGW_PREFIX/lib)/libmoldname.a $W/libOLDNAMES.a
+    cp "$(cygpath -u "$($CC -print-file-name=libmoldname.a)")" $W/libOLDNAMES.a
     DLLIBS="-L$W $DLLIBS -lbcrypt -lntdll -luserenv -lsecur32 -lncrypt -lole32 -loleaut32 -liphlpapi -lshell32 -lpsapi -lpdh -lpowrprof -lnetapi32 -lsynchronization -lruntimeobject"
   fi
-  clang -O2 -static -fuse-ld=lld $WRAPS $DLWRAP -Wl,--gc-sections -s -o $W/$name.linked.exe \
-    $W/vfs.o $DLOBJ $W/extinit.o $W/stub.o ${RENAMED:-$ALLA $EXTA enc/libenc.a enc/libtrans.a enc/encinit.o $LIBRUBY} $GEMLIBS $DLLIBS \
+  $CC -O2 -static -fuse-ld=lld $WRAPS $DLWRAP -Wl,--gc-sections -s -o $W/$name.linked.exe \
+    -L$KOH_DEPS_W/lib $W/vfs.o $DLOBJ $W/extinit.o $W/stub.o ${RENAMED:-$ALLA $EXTA enc/libenc.a enc/libtrans.a enc/encinit.o $LIBRUBY} $GEMLIBS $DLLIBS \
     -lssl -lcrypto -lyaml -lz -lsqlite3 -lffi -lgmp -liconv -llzma $(ruby -e 'print RbConfig::CONFIG["LIBS"]') -lcrypt32 -lws2_32 -luser32 -ladvapi32 -lm
   if [ "${KOH_RUNTIME_ONLY-0}" = 1 ]; then
     cp $W/$name.linked.exe $M/out/$name.exe

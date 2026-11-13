@@ -12,9 +12,13 @@ module Kohakutou
     RUNTIME = File.expand_path('../../runtime', __dir__)
     SKIP_EXT = %w[o a so c h cc cpp gemspec].freeze
     # Gems read data files outside their require paths (pact_broker's db/ and public/), so take the
-    # whole gem apart from its build tree and its tests.
-    SKIP_DIR = %r{\A(ext|ports|tmp|spec|test|patches|gumbo-parser|\.github)(/|\z)}
-    TRIM_FILE = /\.(map|md|rdoc|ronn|scss|jar|java|gemspec)\z/
+    # whole gem apart from its build tree, and its tests when trimming. A require path is always kept.
+    BUILD_DIRS = %w[ext ports tmp patches gumbo-parser .github].freeze
+    TEST_DIRS = %w[spec test].freeze
+    # Trimming leaves out what CRuby can't run (JRuby's sources) and a gem's top-level docs. Files inside the gem,
+    # such as stylesheets, source maps and templates in Markdown, stay, as gems serve and read them.
+    TRIM_FILE = /\.(jar|java)\z/
+    TRIM_DOC = %r{\Agems/[^/]+/(docs?/|[^/]+\.(md|rdoc|ronn|txt)\z)}
     LICENCE = /licen[cs]e|copying/i
     # Where a packer running from its own binary finds what an installed Ruby keeps in RbConfig's directories.
     SELF = '/__koh__'
@@ -70,6 +74,12 @@ module Kohakutou
       end
     end
 
+    def skip_dir(spec)
+      tops = spec.require_paths.map { |rp| rp.split('/').first }
+      names = BUILD_DIRS + (@trim ? TEST_DIRS : []) - tops
+      %r{\A(#{names.map { |n| Regexp.escape(n) }.join('|')})(/|\z)}
+    end
+
     # A skipped gem is replaced by stdlib's copy, which must still satisfy everything that depends on it.
     def check_skipped(specs)
       specs.select { |s| @skip.include?(s.full_name) }.each do |gem|
@@ -93,7 +103,7 @@ module Kohakutou
       add(SELF_HOSTED ? "#{SELF}/stdlib" : RbConfig::CONFIG['rubylibdir'], 'stdlib')
       add(SELF_HOSTED ? "#{SELF}/stdlib-arch" : RbConfig::CONFIG['archdir'], 'stdlib-arch')
       kept.each do |s|
-        add("#{@gem_home}/gems/#{s.full_name}", "gems/#{s.full_name}", SKIP_DIR)
+        add("#{@gem_home}/gems/#{s.full_name}", "gems/#{s.full_name}", skip_dir(s))
         s.require_paths.each { |rp| lp << "gems/#{s.full_name}/#{rp}" unless rp.start_with?('/') || rp.include?('extensions') }
       end
       lp.push('stdlib', 'stdlib-arch', 'koh-lib')  # gems first, so a gem replaces its stdlib version
@@ -164,7 +174,7 @@ module Kohakutou
 
     def trim
       @files.reject! do |k, _|
-        k =~ TRIM_STD || (k.start_with?('gems/') && k =~ TRIM_FILE && File.basename(k) !~ LICENCE) ||
+        k =~ TRIM_STD || (k.start_with?('gems/') && (k =~ TRIM_FILE || k =~ TRIM_DOC) && File.basename(k) !~ LICENCE) ||
           TRIM_SPEC.any? { |n| k.start_with?("specifications/#{n}-") }
       end
     end

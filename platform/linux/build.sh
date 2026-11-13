@@ -55,6 +55,10 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
       # gem install left a Makefile configured with this gem's build options, so keep it.
       [ -f $d/Makefile ] || ( cd $d && ruby extconf.rb >/dev/null )
       T=$(sed -n 's/^TARGET = //p' $d/Makefile); P=$(sed -n 's#^target_prefix = /\{0,1\}##p' $d/Makefile)
+      # The VFS links libsqlite3; a gem vendoring its own would put a second copy, and second symbols, in the binary.
+      if [ "$T" = sqlite3_native ] && ! grep -q '^LIBS = .*-lsqlite3' $d/Makefile; then
+        echo "$g builds its own SQLite. Install it with -- --enable-system-libraries so it shares the runtime's."; exit 1
+      fi
       # Ruby's own parser is prism: its core is inside libruby, so the gem's copy can't be linked with it.
       if [ "$T" = prism ]; then echo "stdlib keeps: $g"; echo "$g" >> /w/$1.skip; continue; fi
       drop_stdlib_ext "${P:+$P/}$T"
@@ -104,7 +108,9 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
     objcopy --keep-global-symbols=/w/$1.dltable.c.syms /w/$1.static.o
     DLLIBS="/w/$1.static.o -Wl,--gc-sections,--eh-frame-hdr"
   fi
-  gcc -static -O2 -Wl,--wrap=open,--wrap=openat,--wrap=close,--wrap=stat,--wrap=statx,--wrap=lstat,--wrap=fstatat,--wrap=access,--wrap=eaccess,--wrap=faccessat,--wrap=fopen,--wrap=realpath,--wrap=readlink,--wrap=chdir,--wrap=getcwd,--wrap=opendir,--wrap=fdopendir,--wrap=readdir,--wrap=closedir,--wrap=rewinddir,--wrap=dirfd,--wrap=telldir,--wrap=seekdir,--wrap=readdir_r,--wrap=mkdir,--wrap=mkdirat,--wrap=mkfifo,--wrap=rmdir,--wrap=unlink,--wrap=unlinkat,--wrap=rename,--wrap=renameat,--wrap=link,--wrap=linkat,--wrap=symlink,--wrap=symlinkat,--wrap=chmod,--wrap=fchmodat,--wrap=chown,--wrap=lchown,--wrap=fchownat,--wrap=truncate,--wrap=utimensat,--wrap=fchmod,--wrap=fchown,--wrap=futimens,--wrap=fchdir$DLWRAP -o /w/$1.runtime /w/extinit.o /w/stub.o /w/vfs.o $DLOBJ $ALLA \
+  # Every __wrap_ that runtime/vfs.c defines, so a new wrapper can't be left out of the link.
+  VFSWRAP=$(nm -g /w/vfs.o | sed -n 's/.* T __wrap_\(.*\)/--wrap=\1/p' | LC_ALL=C sort | paste -sd, -)
+  gcc -static -O2 -Wl,$VFSWRAP$DLWRAP -o /w/$1.runtime /w/extinit.o /w/stub.o /w/vfs.o $DLOBJ $ALLA \
     -Wl,--start-group $EXTA $GEMLIBS $DLLIBS -Wl,--end-group $ENCINIT enc/libenc.a enc/libtrans.a libruby-static.a \
     -lssl -lcrypto -lyaml -lz -lsqlite3 $EXTRA -lpthread -lm
   strip /w/$1.runtime

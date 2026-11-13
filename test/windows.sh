@@ -5,8 +5,9 @@ set -u
 K=$(cd "$(dirname "$0")/.." && pwd)
 : "${KOH_WORK:=$HOME/koh}"
 M=$(cygpath -u "$KOH_WORK")
+. "$K/platform/windows/env.sh"
 OUT=$(cygpath -u "$M/out")
-export KOH_WORK="$KOH_WORK" KOH_LIBDIR="$M/static-libs" TMPDIR="$OUT" PATH="$M/ruby/bin:/clangarm64/bin:/usr/bin:${PATH:-}"
+export KOH_WORK="$KOH_WORK" KOH_LIBDIR="$M/static-libs" TMPDIR="$OUT" PATH="$M/ruby/bin:$KOH_PATH:/usr/bin:${PATH:-}"
 ONLY="$*"; PASS=0; FAIL=0; SKIP=0; STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$OUT"

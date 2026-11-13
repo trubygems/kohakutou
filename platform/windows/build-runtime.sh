@@ -2,7 +2,8 @@
 # The Windows prebuilt runtime and the koh binary made from it, as $KOH_WORK/out/runtime.exe and out/koh.exe. An app's
 # database goes in as a new section, so packaging one needs no linker: see lib/kohakutou/pe.rb.
 #
-# Run platform/native-layers.sh ensure first, in an MSYS2 CLANGARM64 shell. Optional env: KOH_WORK and KOH_RUBY_SERIES.
+# Run platform/native-layers.sh ensure first, in an MSYS2 CLANGARM64 shell. Optional env: KOH_WORK, KOH_RUBY_SERIES and KOH_ARCH
+# (arm64 or x64, see env.sh).
 set -e
 K=$(cd "$(dirname "$0")/../.." && pwd)
 M=$(cygpath -u "${KOH_WORK:-$HOME/koh}")

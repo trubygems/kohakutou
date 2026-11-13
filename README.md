@@ -55,6 +55,7 @@ name: hello         # what build calls the binary, instead of the directory's na
 bin: exe/hello      # the file to run, instead of main.rb
 ruby: "~> 4.0"      # the Rubies it runs on, refused otherwise
 exclude: [rspec]    # gems to leave out, with whatever only they needed
+without: [development, test]  # Gemfile groups to leave out, the default
 trim: true          # as --trim, on by default in build
 compress: true      # as --compress, on by default in build
 ```

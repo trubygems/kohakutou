@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 [ $# = 2 ] || { echo "usage: $0 <dir> <work>" >&2; exit 1; }
 dir=$1; work=$2
-arch=arm64
+arch=${KOH_ARCH:-arm64}
 sum() { sha256sum "$1" | cut -d' ' -f1; }
 
 mkdir -p "$dir"

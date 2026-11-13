@@ -49,4 +49,10 @@ On Windows the same surface is covered through kernel32 imports (`CreateFileW`, 
 
 - Fuzzing the VFS against real file behaviour on each platform (listed under the todo in
   `docs/SPIKE.md`).
-- macOS x86-64 has never been exercised on a native build.
+- The POSIX table above predates the wraps added in the 2026-11-13 fixes: `execve`, `posix_spawn`,
+  `freopen`, `creat`, `statfs`, `pathconf` and `utimes` (refused or redirected like the rest).
+  On Windows they are `DeleteFileW`, `RemoveDirectoryW`, `SetFileAttributesW`, `MoveFileExW`/`MoveFileW`,
+  `CreateHardLinkW`, `CreateSymbolicLinkW`, `CopyFileW`/`CopyFile2` and `LoadLibraryW`/`ExW`.
+  Windows lookups ignore case and `FindFirstFileW` takes wildcards.
+- `scandir`/`glob` only reach the wrapped functions on musl. macOS gets them through its own `scandir`
+  wrapper plus a guard on the libSystem walkers.

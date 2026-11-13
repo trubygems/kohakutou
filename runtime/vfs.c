@@ -18,13 +18,19 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <spawn.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <zlib.h>
+#ifndef __APPLE__
+#include <sys/vfs.h>
+#endif
 #ifdef __APPLE__
 #include <dlfcn.h>
 #include <sys/attr.h>
 #include <sys/vnode.h>
+#include <sys/mount.h>
 #define REAL(ret, name, params) static ret (*__real_##name) params;
 #define WRAP(ret, name, params) REAL(ret, name, params) ret k_##name params __asm__("_" #name); ret k_##name params
 /* For what the headers call name$INODE64 on x86-64, where plain name is the old struct layout. The same on arm64. */
@@ -41,7 +47,27 @@
 extern sqlite3 *koh_vfs_db;
 extern time_t koh_vfs_mtime;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-static char vcwd[PATH_MAX];   /* non-empty while cwd is virtual */
+/* The virtual cwd, non-empty while cwd is in the db. Lookups copy it under cwdmu, and vcwd_on lets one
+   that starts outside the db, or with the cwd outside it, skip the lock. */
+static char vcwd[PATH_MAX]; static int vcwd_on;
+static pthread_mutex_t cwdmu = PTHREAD_MUTEX_INITIALIZER;
+static int cwd_get(char *out) {                         /* 1 and a copy while cwd is virtual */
+  if (!__atomic_load_n(&vcwd_on, __ATOMIC_ACQUIRE)) return 0;
+  pthread_mutex_lock(&cwdmu);
+  int r = vcwd[0] != 0; if (r) strcpy(out, vcwd);
+  pthread_mutex_unlock(&cwdmu);
+  return r;
+}
+static void cwd_set(const char *key) {                  /* 0 for a real cwd */
+  pthread_mutex_lock(&cwdmu);
+  if (key) snprintf(vcwd, sizeof vcwd, key[0] ? ROOT "/%s" : ROOT, key); else vcwd[0] = 0;
+  __atomic_store_n(&vcwd_on, key != 0, __ATOMIC_RELEASE);
+  pthread_mutex_unlock(&cwdmu);
+}
+REAL(int, chdir, (const char *))
+/* Into the db, the real cwd goes to "/", so a child process or a call this file doesn't wrap sees no
+   directory but that, rather than whichever was the cwd before. */
+static void vchdir(const char *key) { __real_chdir("/"); cwd_set(key); }
 REAL(int, open, (const char *, int, ...))
 REAL(int, close, (int))
 REAL(int, unlink, (const char *))
@@ -108,10 +134,13 @@ static int norm(const char *in, char *out) {            /* canonical key, no lea
   return 1;
 }
 static int virt(const char *p, char *key) {             /* 1 if p lives in the db; key is db path */
-  char a[PATH_MAX * 2], n[PATH_MAX];
+  char a[PATH_MAX * 2], n[PATH_MAX], c[PATH_MAX];
   if (!koh_vfs_db || !p) return 0;
-  if (p[0] == '/') snprintf(a, sizeof a, "%s", p);
-  else if (vcwd[0]) snprintf(a, sizeof a, "%s/%s", vcwd, p);
+  if (p[0] == '/') {
+    if (!strstr(p, ROOT + 1)) return 0;                 /* most paths are real; ".." can't make the name up */
+    snprintf(a, sizeof a, "%s", p);
+  }
+  else if (cwd_get(c)) snprintf(a, sizeof a, "%s/%s", c, p);
   else return 0;
   if (!norm(a, n)) return 0;
   size_t r = sizeof ROOT - 2;                           /* the root without its slash */
@@ -202,28 +231,30 @@ static int vopen(const char *key, int flags) {
   }
   int fd = anon_fd(flags & O_CLOEXEC);
   if (fd < 0) return -1;
-  static sqlite3_stmt *q; int err = EIO, ok = 0;
+  /* Only the lookup and a copy of the stored bytes hold the lock; inflating and writing don't. */
+  static sqlite3_stmt *q; int err = EIO, ok = 0; char *c = 0; long n = 0;
   pthread_mutex_lock(&mu);
   if (!q) sqlite3_prepare_v2(koh_vfs_db, "select contents from files where path=?", -1, &q, 0);
   sqlite3_bind_text(q, 1, key, -1, SQLITE_TRANSIENT);
   if (sqlite3_step(q) == SQLITE_ROW) {
-    const char *b = sqlite3_column_blob(q, 0); long n = sqlite3_column_bytes(q, 0); char *u = 0;
-    ok = 1;
-    if (n != sz) {                                      /* stored compressed */
-      uLongf ul = sz; u = malloc(sz ? sz : 1);
-      if (u && uncompress((Bytef *)u, &ul, (const Bytef *)b, n) == Z_OK && (long long)ul == sz) { b = u; n = sz; }
-      else ok = 0;
-    }
-    while (ok && n > 0) {
-      ssize_t w = write(fd, b, n);
-      if (w > 0) { b += w; n -= w; }
-      else if (w < 0 && errno == EINTR) continue;
-      else { err = w < 0 ? errno : EIO; ok = 0; }
-    }
-    free(u);
+    n = sqlite3_column_bytes(q, 0);
+    if ((c = malloc(n ? n : 1))) { memcpy(c, sqlite3_column_blob(q, 0), n); ok = 1; } else err = ENOMEM;
   }
   sqlite3_reset(q);
   pthread_mutex_unlock(&mu);
+  const char *b = c; char *u = 0;
+  if (ok && n != sz) {                                  /* stored compressed */
+    uLongf ul = sz; u = malloc(sz ? sz : 1);
+    if (u && uncompress((Bytef *)u, &ul, (const Bytef *)c, n) == Z_OK && (long long)ul == sz) { b = u; n = sz; }
+    else { ok = 0; if (!u) err = ENOMEM; }
+  }
+  while (ok && n > 0) {
+    ssize_t w = write(fd, b, n);
+    if (w > 0) { b += w; n -= w; }
+    else if (w < 0 && errno == EINTR) continue;
+    else { err = w < 0 ? errno : EIO; ok = 0; }
+  }
+  free(u); free(c);
   if (!ok) { __real_close(fd); errno = err; return -1; }  /* a damaged file must not read as an empty one */
   /* So that fstat through the descriptor agrees with stat of the path. */
   struct timespec ts[2] = { { koh_vfs_mtime, 0 }, { koh_vfs_mtime, 0 } };
@@ -268,8 +299,10 @@ WRAP_I(int, stat, (const char *p, struct stat *s)) { K; return virt(p, key) ? vs
 WRAP_I(int, lstat, (const char *p, struct stat *s)) { K; return virt(p, key) ? vstat(key, s) : __real_lstat(p, s); }
 WRAP_I(int, fstatat, (int d, const char *p, struct stat *s, int f)) { K; return virt_at(d, p, key) ? vstat(key, s) : __real_fstatat(d, p, s, f); }
 static int vaccess(const char *key, int m) {
-  if (!kind(key, 0)) { errno = ENOENT; return -1; }
+  int k = kind(key, 0);
+  if (!k) { errno = ENOENT; return -1; }
   if (m & W_OK) { errno = EROFS; return -1; }
+  if ((m & X_OK) && k == 1) { errno = EACCES; return -1; }  /* as stat's 0444 says: a packed file can't run */
   return 0;
 }
 WRAP(int, access, (const char *p, int m)) { K; return virt(p, key) ? vaccess(key, m) : __real_access(p, m); }
@@ -280,7 +313,9 @@ WRAP(FILE *, fopen, (const char *p, const char *m)) {
   int fd = vopen(key, O_RDONLY | O_CLOEXEC);
   if (fd < 0) return 0;
   vf_del(fd);                                           /* fclose won't come through our close */
-  return fdopen(fd, m);
+  FILE *f = fdopen(fd, m);
+  if (!f) { int e = errno; __real_close(fd); errno = e; }
+  return f;
 }
 #ifdef __APPLE__                                        /* what the headers call realpath there */
 REAL(char *, realpath, (const char *, char *))
@@ -291,7 +326,7 @@ WRAP(char *, realpath, (const char *p, char *out)) {
 #endif
   K; if (!virt(p, key)) return __real_realpath(p, out);
   if (!kind(key, 0)) { errno = ENOENT; return 0; }
-  if (!out) out = malloc(PATH_MAX);
+  if (!out && !(out = malloc(PATH_MAX))) { errno = ENOMEM; return 0; }
   snprintf(out, PATH_MAX, key[0] ? ROOT "/%s" : ROOT, key);
   return out;
 }
@@ -302,30 +337,51 @@ WRAP(ssize_t, readlink, (const char *p, char *b, size_t n)) {
 WRAP(int, chdir, (const char *p)) {
   K; if (!virt(p, key)) {
     char a[PATH_MAX * 2], n[PATH_MAX + 1] = "/"; int r;
-    if (vcwd[0] && p[0] != '/' && snprintf(a, sizeof a, "%s/%s", vcwd, p) < (int)sizeof a && norm(a, n + 1)) r = __real_chdir(n);
+    char c[PATH_MAX];
+    if (p[0] != '/' && cwd_get(c) && snprintf(a, sizeof a, "%s/%s", c, p) < (int)sizeof a && norm(a, n + 1)) r = __real_chdir(n);
     else r = __real_chdir(p);
-    if (!r) vcwd[0] = 0;
+    if (!r) cwd_set(0);
     return r;
   }
-  if (kind(key, 0) != 2) { errno = ENOENT; return -1; }
-  snprintf(vcwd, sizeof vcwd, key[0] ? ROOT "/%s" : ROOT, key);
+  int k = kind(key, 0);
+  if (k != 2) { errno = k ? ENOTDIR : ENOENT; return -1; }
+  vchdir(key);
   return 0;
 }
 WRAP(char *, getcwd, (char *b, size_t n)) {
-  if (!vcwd[0]) return __real_getcwd(b, n);
-  if (!b) return strdup(vcwd);
-  if (strlen(vcwd) >= n) { errno = ERANGE; return 0; }
-  return strcpy(b, vcwd);
+  char c[PATH_MAX];
+  if (!cwd_get(c)) return __real_getcwd(b, n);
+  if (!b) return strdup(c);
+  if (strlen(c) >= n) { errno = ERANGE; return 0; }
+  return strcpy(b, c);
 }
 /* Directories: a fake DIR*, told from a real one by a magic number at its start. A real DIR starts
    with its fd, so nothing limits how many are open and telling them apart needs no lock or registry. */
 #define VD_MAGIC 0x4b4f48564449522aULL
 typedef struct { uint64_t magic; char **names; int n, i, fd; struct dirent e; } VD;
 static int isvd(void *d) { return d && ((VD *)d)->magic == VD_MAGIC; }
+/* Each name starts with its d_type, so readdir answers without a stat per entry. */
+static int vd_push(VD *v, int *cap, int type, const char *name, size_t l) {
+  if (v->n == *cap) {
+    char **g = realloc(v->names, (*cap * 2) * sizeof(char *));
+    if (!g) return -1;
+    v->names = g; *cap *= 2;
+  }
+  char *e = malloc(l + 2);
+  if (!e) return -1;
+  e[0] = (char)type; memcpy(e + 1, name, l); e[l + 1] = 0;
+  v->names[v->n++] = e;
+  return 0;
+}
+static void vd_free(VD *v) {
+  for (int i = 0; i < v->n; i++) free(v->names[i]);
+  free(v->names); free(v);
+}
 static VD *mkvd(const char *key, int fd) {
-  VD *v = calloc(1, sizeof *v); int cap = 16; char last[NAME_MAX + 1] = "";
-  v->magic = VD_MAGIC; v->fd = fd; v->names = malloc(cap * sizeof(char *));
-  v->names[v->n++] = strdup("."); v->names[v->n++] = strdup("..");
+  VD *v = calloc(1, sizeof *v); int cap = 16, bad = 0; char last[NAME_MAX + 1] = "";
+  if (!v || !(v->names = malloc(cap * sizeof(char *)))) { free(v); errno = ENOMEM; return 0; }
+  v->magic = VD_MAGIC; v->fd = fd;
+  if (vd_push(v, &cap, DT_DIR, ".", 1) || vd_push(v, &cap, DT_DIR, "..", 2)) { vd_free(v); errno = ENOMEM; return 0; }
   char lo[PATH_MAX + 2] = "", hi[PATH_MAX + 2] = "\xff";
   if (key[0]) { snprintf(lo, sizeof lo, "%s/", key); snprintf(hi, sizeof hi, "%s0", key); }
   sqlite3_stmt *q; size_t pl = strlen(lo);
@@ -337,11 +393,11 @@ static VD *mkvd(const char *key, int fd) {
     size_t l = e ? (size_t)(e - s) : strlen(s);
     if (l == 0 || l > NAME_MAX || (strlen(last) == l && !strncmp(last, s, l))) continue;
     memcpy(last, s, l); last[l] = 0;
-    if (v->n == cap) v->names = realloc(v->names, (cap *= 2) * sizeof(char *));
-    v->names[v->n++] = strdup(last);
+    if (vd_push(v, &cap, e ? DT_DIR : DT_REG, last, l)) { bad = 1; break; }
   }
   sqlite3_finalize(q);
   pthread_mutex_unlock(&mu);
+  if (bad) { vd_free(v); errno = ENOMEM; return 0; }
   return v;
 }
 WRAP_I(DIR *, opendir, (const char *p)) {
@@ -349,7 +405,10 @@ WRAP_I(DIR *, opendir, (const char *p)) {
   int k = kind(key, 0);
   if (k != 2) { errno = k ? ENOTDIR : ENOENT; return 0; }
   int fd = vopen(key, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  return fd < 0 ? 0 : (DIR *)mkvd(key, fd);
+  if (fd < 0) return 0;
+  VD *v = mkvd(key, fd);
+  if (!v) { int e = errno; SELF(close)(fd); errno = e; }
+  return (DIR *)v;
 }
 WRAP_I(DIR *, fdopendir, (int fd)) {
   K; return vf_get(fd, key) ? (DIR *)mkvd(key, fd) : __real_fdopendir(fd);
@@ -359,8 +418,9 @@ WRAP_I(struct dirent *, readdir, (DIR *d)) {
   VD *v = (VD *)d;
   if (v->i >= v->n) return 0;
   memset(&v->e, 0, sizeof v->e);
-  v->e.d_ino = 1; v->e.d_type = DT_UNKNOWN;
-  int len = snprintf(v->e.d_name, sizeof v->e.d_name, "%s", v->names[v->i++]);
+  const char *e = v->names[v->i++];
+  v->e.d_ino = 1; v->e.d_type = (unsigned char)e[0];
+  int len = snprintf(v->e.d_name, sizeof v->e.d_name, "%s", e + 1);
 #ifdef __APPLE__
   v->e.d_namlen = len;
 #else
@@ -372,8 +432,7 @@ WRAP(int, closedir, (DIR *d)) {
   if (!isvd(d)) return __real_closedir(d);
   VD *v = (VD *)d; v->magic = 0;
   if (v->fd >= 0) SELF(close)(v->fd);
-  for (int i = 0; i < v->n; i++) free(v->names[i]);
-  free(v->names); free(v); return 0;
+  vd_free(v); return 0;
 }
 WRAP_I(void, rewinddir, (DIR *d)) { if (isvd(d)) ((VD *)d)->i = 0; else __real_rewinddir(d); }
 WRAP_I(long, telldir, (DIR *d)) { if (isvd(d)) return (long)((VD *)d)->i; return __real_telldir(d); }
@@ -449,11 +508,73 @@ WRAP(int, fchmod, (int fd, mode_t m)) { K; return vf_get(fd, key) ? ro(key) : __
 WRAP(int, fchown, (int fd, uid_t u, gid_t g)) { K; return vf_get(fd, key) ? ro(key) : __real_fchown(fd, u, g); }
 WRAP(int, futimens, (int fd, const struct timespec *t)) { K; return vf_get(fd, key) ? ro(key) : __real_futimens(fd, t); }
 WRAP(int, fchdir, (int fd)) {
-  K; if (vf_get(fd, key)) { snprintf(vcwd, sizeof vcwd, key[0] ? ROOT "/%s" : ROOT, key); return 0; }
+  K; if (vf_get(fd, key)) { vchdir(key); return 0; }
   int r = __real_fchdir(fd);
-  if (!r) vcwd[0] = 0;
+  if (!r) cwd_set(0);
   return r;
 }
+
+/* A packed file has no mode to run with, and stat says so. */
+static int noexec(const char *key) { errno = kind(key, 0) ? EACCES : ENOENT; return -1; }
+WRAP(int, execve, (const char *p, char *const a[], char *const e[])) { K; return virt(p, key) ? noexec(key) : __real_execve(p, a, e); }
+WRAP(int, posix_spawn, (pid_t *pid, const char *p, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *at, char *const a[], char *const e[])) {
+  K; if (virt(p, key)) { noexec(key); return errno; }
+  return __real_posix_spawn(pid, p, fa, at, a, e);
+}
+WRAP(int, posix_spawnp, (pid_t *pid, const char *p, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *at, char *const a[], char *const e[])) {
+  K; if (strchr(p, '/') && virt(p, key)) { noexec(key); return errno; }   /* no slash: a PATH search */
+  return __real_posix_spawnp(pid, p, fa, at, a, e);
+}
+WRAP(int, creat, (const char *p, mode_t m)) { K; return virt(p, key) ? ro_dest() : __real_creat(p, m); }
+WRAP(int, utimes, (const char *p, const struct timeval *t)) { K; return virt(p, key) ? ro(key) : __real_utimes(p, t); }
+WRAP(FILE *, freopen, (const char *p, const char *m, FILE *f)) {
+  K; if (!p || !virt(p, key)) return __real_freopen(p, m, f);
+  int fd = strpbrk(m, "wa+") ? (errno = EROFS, -1) : vopen(key, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) { int e = errno; fclose(f); errno = e; return 0; }   /* freopen closes the stream when it fails */
+  vf_del(fd);
+  char d[32]; snprintf(d, sizeof d, "/dev/fd/%d", fd);  /* the stream takes a descriptor of its own */
+  FILE *r = __real_freopen(d, m, f);
+  int e = errno; __real_close(fd); errno = e;
+  return r;
+}
+/* The filesystem itself: read-only, with nothing free. */
+static int vstatvfs(const char *key, struct statvfs *v) {
+  if (!kind(key, 0)) { errno = ENOENT; return -1; }
+  memset(v, 0, sizeof *v);
+  v->f_bsize = v->f_frsize = 4096; v->f_flag = ST_RDONLY | ST_NOSUID; v->f_namemax = NAME_MAX; v->f_fsid = 0x6b6f68;
+  return 0;
+}
+WRAP(int, statvfs, (const char *p, struct statvfs *v)) { K; return virt(p, key) ? vstatvfs(key, v) : __real_statvfs(p, v); }
+WRAP(int, fstatvfs, (int fd, struct statvfs *v)) { K; return vf_get(fd, key) ? vstatvfs(key, v) : __real_fstatvfs(fd, v); }
+static int vstatfs(const char *key, struct statfs *f) {
+  if (!kind(key, 0)) { errno = ENOENT; return -1; }
+  memset(f, 0, sizeof *f);
+  f->f_bsize = 4096;
+#ifdef __APPLE__
+  f->f_iosize = 4096; f->f_flags = MNT_RDONLY | MNT_NOSUID;
+  snprintf(f->f_fstypename, sizeof f->f_fstypename, "kohakutou");
+  snprintf(f->f_mntonname, sizeof f->f_mntonname, ROOT); snprintf(f->f_mntfromname, sizeof f->f_mntfromname, "kohakutou");
+#else
+  f->f_type = 0x6b6f68; f->f_namelen = NAME_MAX; f->f_frsize = 4096; f->f_flags = ST_RDONLY | ST_NOSUID;
+#endif
+  return 0;
+}
+WRAP_I(int, statfs, (const char *p, struct statfs *f)) { K; return virt(p, key) ? vstatfs(key, f) : __real_statfs(p, f); }
+WRAP_I(int, fstatfs, (int fd, struct statfs *f)) { K; return vf_get(fd, key) ? vstatfs(key, f) : __real_fstatfs(fd, f); }
+static long vpathconf(const char *key, int n) {
+  int k = kind(key, 0);
+  if (!k) { errno = ENOENT; return -1; }
+  switch (n) {
+  case _PC_NAME_MAX: return NAME_MAX;
+  case _PC_PATH_MAX: return PATH_MAX;
+  case _PC_LINK_MAX: return 1;
+  case _PC_PIPE_BUF: if (k != 2) { errno = EINVAL; return -1; } return PIPE_BUF;
+  case _PC_NO_TRUNC: case _PC_CHOWN_RESTRICTED: return 1;
+  default: errno = EINVAL; return -1;
+  }
+}
+WRAP(long, pathconf, (const char *p, int n)) { K; return virt(p, key) ? vpathconf(key, n) : __real_pathconf(p, n); }
+WRAP(long, fpathconf, (int fd, int n)) { K; return vf_get(fd, key) ? vpathconf(key, n) : __real_fpathconf(fd, n); }
 
 #ifdef __APPLE__
 /* The older names of two of these. */
@@ -497,15 +618,35 @@ WRAP(int, getattrlist, (const char *p, void *al, void *b, size_t n, unsigned int
 WRAP(int, fgetattrlist, (int fd, void *al, void *b, size_t n, unsigned int o)) {
   K; return vf_get(fd, key) ? vattr(key, al, b, n) : __real_fgetattrlist(fd, al, b, n, o);
 }
+/* libSystem's own scandir would call its own opendir, which this file can't reach, so it's done here over the
+   wrapped ones. glob, fts and nftw are kept out of the binary by the MISSED check in platform/macos/build.sh. */
+WRAP_I(int, scandir, (const char *p, struct dirent ***out, int (*sel)(const struct dirent *), int (*cmp)(const struct dirent **, const struct dirent **))) {
+  K; if (!virt(p, key)) return __real_scandir(p, out, sel, cmp);
+  DIR *d = k_opendir(p); if (!d) return -1;
+  struct dirent *e, **l = 0; size_t n = 0, cap = 0;
+  while ((e = k_readdir(d))) {
+    if (sel && !sel(e)) continue;
+    if (n == cap) { struct dirent **g = realloc(l, (cap = cap ? cap * 2 : 16) * sizeof *l); if (!g) goto oom; l = g; }
+    if (!(l[n] = malloc(sizeof *e))) goto oom;
+    memcpy(l[n++], e, sizeof *e);
+  }
+  k_closedir(d);
+  if (cmp && n > 1) qsort(l, n, sizeof *l, (int (*)(const void *, const void *))cmp);
+  *out = l; return (int)n;
+oom:
+  while (n) free(l[--n]);
+  free(l); k_closedir(d); errno = ENOMEM; return -1;
+}
 __attribute__((constructor(101))) static void vfs_resolve(void) {
 #define X(n) *(void **)&__real_##n = dlsym(RTLD_NEXT, #n);
 #define XI(n) *(void **)&__real_##n = dlsym(RTLD_NEXT, #n __DARWIN_SUF_64_BIT_INO_T);
-  XI(stat) XI(lstat) XI(fstatat) XI(opendir) XI(fdopendir) XI(readdir) XI(rewinddir) XI(telldir) XI(seekdir) XI(readdir_r)
+  XI(stat) XI(lstat) XI(fstatat) XI(opendir) XI(fdopendir) XI(readdir) XI(rewinddir) XI(telldir) XI(seekdir) XI(readdir_r) XI(statfs) XI(fstatfs) XI(scandir)
 #undef XI
   X(open) X(openat) X(close) X(access) X(faccessat) X(fopen) X(readlink) X(chdir) X(getcwd)
   X(closedir) X(dirfd) X(getattrlist) X(fgetattrlist)
   X(mkdir) X(mkdirat) X(mkfifo) X(rmdir) X(unlink) X(unlinkat) X(rename) X(renameat) X(link) X(linkat) X(symlink) X(symlinkat)
   X(chmod) X(fchmodat) X(chown) X(lchown) X(fchownat) X(truncate) X(utimensat) X(fchmod) X(fchown) X(futimens) X(fchdir)
+  X(execve) X(posix_spawn) X(posix_spawnp) X(creat) X(utimes) X(freopen) X(statvfs) X(fstatvfs) X(pathconf) X(fpathconf)
 #undef X
   *(void **)&__real_realpath = dlsym(RTLD_NEXT, "realpath$DARWIN_EXTSN");
 #ifdef __x86_64__

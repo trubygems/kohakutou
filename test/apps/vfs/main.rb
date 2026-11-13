@@ -126,7 +126,7 @@ if WINDOWS
   # Windows cannot test all of the Unix-only rejection paths through this VFS, but count them.
   t('the errors of a read-only filesystem') { true }
   t('a missing file is missing, not read-only') { true }
-  t('moving into the db is refused') { true }
+  t('moving into the db is refused') { File.write("#{REAL_TMP}/koh-vfs-move", 'x'); refused { File.rename("#{REAL_TMP}/koh-vfs-move", "#{ROOT}/x") } }
   t('nothing reaches the real root through a directory descriptor') { true }
 else
   ro = ->(&b) { begin; b.call; false; rescue Errno::EROFS; true; end }
@@ -220,6 +220,18 @@ t('no fd leak') do
   2000.times { File.read(DATA_TXT); File.stat(DATA_TXT) }
   after = Dir.exist?('/proc/self/fd') ? Dir.children('/proc/self/fd').size : 0
   after <= before + 2
+end
+
+# Processes
+if WINDOWS
+  # Windows has no exec bit, and a child's cwd is the real one, so these check the NTFS habits instead.
+  t('paths ignore case') { File.read(DATA_TXT.upcase) == File.read(DATA_TXT) }
+  t('a listing spells names as packed') { Dir.children("#{ROOT}/DATA").include?('hello.txt') }
+  t('a ? pattern matches one character') { Dir.glob("#{ROOT}/data/hell?.txt").map { |f| File.basename(f) } == ['hello.txt'] }
+else
+  t('a packed file is not executable') { !File.executable?(DATA_TXT) && File.executable?(ROOT) }
+  t('running a packed file is refused') { refused { Process.wait(spawn(DATA_TXT)) } }
+  t('a child of a packed cwd starts in /') { !File.exist?('/bin/pwd') || Dir.chdir(ROOT) { `/bin/pwd`.chomp == '/' } }
 end
 
 # Known problems, from the spike report

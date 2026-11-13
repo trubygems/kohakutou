@@ -12,6 +12,7 @@ module Kohakutou
       Gem.pre_install do |installer|
         spec = installer.spec
         raise Error, "#{spec.full_name} has a native extension, so it needs a build that links it" if spec.extensions.any?
+        app.verify(spec.full_name, installer.gem) if installer.gem
       end
       Gem.sources = app.remotes if app.remotes.any?
       app.wanted.each do |name, version|

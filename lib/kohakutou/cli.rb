@@ -25,7 +25,7 @@ module Kohakutou
 
       The app is the current directory unless --app says otherwise, its gems go in .koh/gems inside it unless --gems
       does, and build names the binary after it unless --out does. An app lists its gems in a Gemfile.lock or koh.gems.
-      A koh.yml can set name, bin, ruby, exclude, trim and compress.
+      A koh.yml can set name, bin, ruby, exclude, without, trim and compress.
     TEXT
 
     def self.run(argv)

@@ -7,6 +7,7 @@ conn = nil
 rescue PG::ConnectionBad
   sleep 0.5
 end
-conn.exec('create table t (a text)')
+# Temporary, as the server outlives the run on macOS and Windows, where it isn't a fresh container.
+conn.exec('create temp table t (a text)')
 conn.exec_params('insert into t values ($1)', ['row'])
 puts conn.exec('select a from t').values.inspect

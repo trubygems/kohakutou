@@ -50,7 +50,10 @@ if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
   fi
   
   export PATH="$KOH_LIBDIR/pg/bin:$PATH"
+  # A static libpq doesn't link alone, so the gem's check for it needs the two helpers. --with-ldflags replaces
+  # Ruby's own, so those go first.
   gem install --no-document --install-dir "$GEMSDIR" --platform ruby pg -v 1.7.0 -- \
+    --with-ldflags="$(ruby -e 'print RbConfig::CONFIG["LDFLAGS"]') $KOH_LIBDIR/libpgcommon_shlib.a $KOH_LIBDIR/libpgport_shlib.a" \
     --with-pg-config="$KOH_LIBDIR/pg/bin/pg_config" \
     --with-pg-include="$KOH_LIBDIR/pg/include" \
     --with-pg-lib="$KOH_LIBDIR"

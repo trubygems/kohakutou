@@ -79,15 +79,16 @@ run_one cext-prebuilt "$K/examples/cext" "the gems' extensions aren't in the run
 run_one cli-tool "$K/examples/cli"
 run_one stdlib-tool "$K/examples/stdlib"
 run_one bundled-tool "$K/examples/bundled"
+# A unit test inner.sh ran in the build container. A failure prints the end of its log, as a CI run keeps no other copy.
+unit() {
+  if [ -f "$OUT/$1.passed" ]; then PASS=$((PASS+1)); row "$1" ok - - - "$2"
+  else FAIL=$((FAIL+1)); row "$1" FAIL - - - "see $OUT/$1.log"; tail -20 "$OUT/$1.log" 2>/dev/null | cut -c1-200; fi
+}
 if [ -z "$ONLY" ]; then
-  if [ -f "$OUT/database.passed" ]; then PASS=$((PASS+1)); row database ok - - - "the writer against real SQLite"
-  else FAIL=$((FAIL+1)); row database FAIL - - - "see $OUT/database.log"; fi
-  if [ -f "$OUT/macho.passed" ]; then PASS=$((PASS+1)); row macho ok - - - "the Mach-O rewriter on a made-up binary"
-  else FAIL=$((FAIL+1)); row macho FAIL - - - "see $OUT/macho.log"; fi
-  if [ -f "$OUT/pe.passed" ]; then PASS=$((PASS+1)); row pe ok - - - "the PE rewriter on a made-up binary"
-  else FAIL=$((FAIL+1)); row pe FAIL - - - "see $OUT/pe.log"; fi
-  if [ -f "$OUT/app.passed" ]; then PASS=$((PASS+1)); row app ok - - - "reading Gemfile.lock and koh.yml"
-  else FAIL=$((FAIL+1)); row app FAIL - - - "see $OUT/app.log"; fi
+  unit database "the writer against real SQLite"
+  unit macho "the Mach-O rewriter on a made-up binary"
+  unit pe "the PE rewriter on a made-up binary"
+  unit app "reading Gemfile.lock and koh.yml"
 fi
 # What a smaller OpenSSL could break: digests, ciphers, keys and TLS, against itself.
 expect_line() {  # <row> <wanted last line> <docker run args...>

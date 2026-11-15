@@ -23,6 +23,8 @@ sound design. The weak points are the edges of the VFS and how the two x86-64 ta
   `SDK_VERSION` falls back to `15.0` silently.
 - Both: cross-compile natively and emulate only to test. macOS: Ruby's `--with-arch=x86_64` from a native arm64
   shell. Windows: llvm-mingw targeting `x86_64-w64-mingw32` with a baseruby, which also pins the toolchain.
+  **2026-11-15:** not taken. Both x86-64 targets build natively (macOS without Xcode, Windows in MSYS2 CLANG64
+  under Prism), and the llvm-mingw path and its `x64-pins` were removed.
 
 ## Correctness
 

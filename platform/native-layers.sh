@@ -78,7 +78,7 @@ inputs() {
       # the MSYS2 packages are replaced by a checksummed toolchain (SPIKE.md: pin the Windows toolchain).
       pacman -Q | grep -E '^(msys2-|mingw-w64-clang-(aarch64|x86_64)-)'; echo "MINGW_PREFIX=$MINGW_PREFIX"; echo "$M"
       echo "${KOH_ARCH:-arm64}"; grep "^$S " platform/ruby-versions
-      files platform/windows/env.sh platform/windows/x64-pins platform/windows/build-ruby.sh ;;
+      files platform/windows/env.sh platform/windows/build-ruby.sh ;;
     *-gems)
       files $D/install-gems.sh platform/hold-gems.sh ;;
     macos-runtime)

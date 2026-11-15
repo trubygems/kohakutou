@@ -1,6 +1,6 @@
 #!/bin/bash
-# Static Ruby for ./build.sh, in an MSYS2 CLANGARM64 shell, under $KOH_WORK (default ~/koh). KOH_ARCH=x64 cross-builds
-# x64 with llvm-mingw, see env.sh: configure is told the C runtime, as its own check needs GNU sed.
+# Static Ruby for ./build.sh, in an MSYS2 CLANGARM64 shell, under $KOH_WORK (default ~/koh).
+# For KOH_ARCH see env.sh.
 # Needs: pacman -S --needed mingw-w64-clang-aarch64-{clang,lld,llvm,openssl,zlib,libyaml,sqlite3,libffi,gmp,pkgconf,libxml2,libxslt,ca-certificates} make tar patch diffutils curl
 #
 # These stop stock Ruby (found on 4.0.9) building like this with LLVM on arm64, patched below:
@@ -46,14 +46,13 @@ STEP=start
 trap 'rc=$?; kill $HB 2>/dev/null; [ $rc -eq 0 ] || { echo "exit $rc during: $STEP"; L=$(ls -t $M/*.log 2>/dev/null | head -1); [ -z "$L" ] || tail -40 "$L"; }' EXIT
 while sleep 60; do echo "[$(date +%T)] still running, newest log: $(ls -t $M/*.log 2>/dev/null | head -1)"; done & HB=$!
 echo "building $KOH_ARCH in $M"
-koh_fetch_x64
 [ -d ruby-$V ] || { curl -fsSL https://cache.ruby-lang.org/pub/ruby/$KOH_RUBY_SERIES/ruby-$V.tar.gz -o r.tgz; echo "$SHA  r.tgz" | sha256sum -c - || exit 1; tar xzf r.tgz --exclude='*/test/*'; }
 cd ruby-$V
 echo "configure"; STEP=configure
 perl -ni -e 'print unless /^\s*ac_cv_func_(round|tgamma)=no$/' configure
 SETJMP=; [ "$KOH_ARCH" != x64 ] || SETJMP=--with-setjmp-type=setjmp
 ./configure --prefix=/. --with-destdir=$M/ruby --disable-shared --disable-install-doc --with-static-linked-ext --without-gmp \
-  --with-out-ext=gdbm,readline,dbm,fiddle,win32ole CC=$CC CXX=$CXX $CROSS $SETJMP \
+  --with-out-ext=gdbm,readline,dbm,fiddle,win32ole CC=$CC CXX=$CXX $SETJMP \
   ac_cv_func_clock_gettime=yes ac_cv_func_clock_getres=yes ac_cv_func_chown=yes \
   ac_cv_func_getuid=yes ac_cv_func_geteuid=yes ac_cv_func_getgid=yes ac_cv_func_getegid=yes > ../configure.log 2>&1 || fail ../configure.log configure
 perl -0pi -e 's/^(\$\(RUBY_EXP\):.*\n)(\t.*\n)+/$1\t\@echo | \$(CC) -xc -c - -o \$\@\n/m' GNUmakefile

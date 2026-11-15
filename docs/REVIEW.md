@@ -24,7 +24,8 @@ From a full read of `rosetta` after every row went green. Fixed items have moved
 
 ### Tests, CI and release
 
-- The MSYS2 packages aren't pinned, so the Windows toolchain moves with MSYS2.
+- The MSYS2 packages can be pinned (`platform/windows/msys2-lock.sh`), but no lock is committed until a green run
+  records one, so until then the Windows toolchain moves with MSYS2.
 - The Windows x64 release is wired up but hasn't run end to end yet.
 
 ### By design

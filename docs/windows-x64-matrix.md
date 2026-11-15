@@ -18,4 +18,5 @@ Windows x86-64 builds natively in MSYS2's CLANG64, alongside arm64 in CLANGARM64
 
 ## Left
 
-- The MSYS2 packages aren't pinned, so the toolchain moves with MSYS2 (see `REVIEW.md`).
+- No `platform/windows/msys2-<arch>.lock` is committed yet, so the toolchain still moves with MSYS2. Each CI run
+  records its packages as `msys2-packages.log` in its logs artifact; commit a green run's as the lock.

@@ -67,6 +67,9 @@ jobs:
             ca-certificates:p clang:p lld:p llvm:p openssl:p zlib:p xz:p libyaml:p sqlite3:p libffi:p gmp:p
             pkgconf:p libxml2:p libxslt:p postgresql:p ruby:p
 
+      - name: Pin MSYS2's packages
+        run: bash platform/windows/msys2-lock.sh apply
+
       # The same paths as kohakutou.yml's Windows job, as a layer's key includes them.
       - name: Collect the Windows runtimes
         run: bash platform/windows/release-runtime.sh dist C:/koh${{ matrix.arch == 'x64' && '-x64' || '' }}

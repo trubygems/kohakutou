@@ -206,14 +206,20 @@ jobs:
           # Pin base MSYS2 to its last release; per-package versions/checksums remain mutable.
           release: true
           update: false
-          # Package versions are not pinned: MSYS2 is rolling, so release:true above is the floor.
-          # Lock further with `name=version-release` after recording pacman -Q from a known-good run.
-          # The Ruby layer key hashes the installed package list, so drift invalidates layers.
+          # MSYS2 is rolling, so the next step pins these to platform/windows/msys2-<arch>.lock when there is one.
           install: make tar patch diffutils perl gzip curl unzip
           # :p is the msystem's prefix, mingw-w64-clang-aarch64- or mingw-w64-clang-x86_64-.
           pacboy: >-
             ca-certificates:p clang:p lld:p llvm:p openssl:p zlib:p xz:p libyaml:p sqlite3:p libffi:p gmp:p
             pkgconf:p libxml2:p libxslt:p postgresql:p ruby:p
+
+      # The Ruby layer key hashes the installed packages, so without the lock MSYS2's drift invalidates layers.
+      # msys2-packages.log, in the logs artifact, is what to commit as the lock after a green run.
+      - name: Pin MSYS2's packages
+        run: |
+          bash platform/windows/msys2-lock.sh apply
+          mkdir -p "$(cygpath -u "$KOH_WORK")"
+          bash platform/windows/msys2-lock.sh record "$(cygpath -u "$KOH_WORK")/msys2-packages.log"
 
       # Fetched when published, otherwise built. Only main publishes, as later runs trust these layers.
       - name: Get Ruby and gems

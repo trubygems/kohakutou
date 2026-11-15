@@ -227,7 +227,9 @@ WRAP(HANDLE, CreateFileW, (LPCWSTR p, DWORD acc, DWORD sh, LPSECURITY_ATTRIBUTES
   int k = kind(key, &sz);
   if ((acc & WRITES) || cr == CREATE_NEW || cr == CREATE_ALWAYS || cr == TRUNCATE_EXISTING) { SetLastError(ERROR_ACCESS_DENIED); return INVALID_HANDLE_VALUE; }
   if (!k) { SetLastError(ERROR_FILE_NOT_FOUND); return INVALID_HANDLE_VALUE; }
+  /* A directory opens only with FILE_FLAG_BACKUP_SEMANTICS, as on NTFS; Ruby's open of one then reports EISDIR. */
   if (k == 2) {
+    if (!(fl & FILE_FLAG_BACKUP_SEMANTICS)) { SetLastError(ERROR_ACCESS_DENIED); return INVALID_HANDLE_VALUE; }
     return fake_new(key, 2, 0);
   }
   return (acc & READS) ? extract(key, sz) : fake_new(key, 1, sz);

@@ -110,7 +110,7 @@ if wanted vfs && [ -f "$OUT/vfs.exe" ]; then
   # One directory for the db, holding the app as packed.
   [ "$(find "$c" -mindepth 1 -maxdepth 1 -name 'koh-*' | wc -l)" = 1 ] && [ -f "$(find "$c" -path '*/app/main.rb' | head -1)" ] || ok=0
   if [ "$ok" = 1 ]; then PASS=$((PASS+1)); row vfs-cache ok "$times"
-  else FAIL=$((FAIL+1)); row vfs-cache FAIL "$times"; tail -5 "$OUT"/vfs-cache-*.log; find "$c" -maxdepth 3 | head; fi
+  else FAIL=$((FAIL+1)); row vfs-cache FAIL "$times"; tail -n 5 "$OUT"/vfs-cache-*.log; find "$c" -maxdepth 3 | head; fi
 fi
 
 echo "$PASS passed, $FAIL failed, $SKIP skipped"

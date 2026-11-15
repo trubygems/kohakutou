@@ -40,8 +40,10 @@ From a full read of `rosetta` after every row went green. Fixed items have moved
 1. Flat archive instead of SQLite: sorted index plus page-aligned blobs, no libsqlite3, no global mutex.
 2. zstd with a shared dictionary instead of per-file deflate.
 3. Precompiled ISeqs in the archive (measured 140 to 63 ms on Rails, see SPIKE.md).
-4. Opt-in extraction cache keyed by archive hash, for real `dlopen`, `exec` and `mmap`, and Windows reads.
-5. Differential VFS fuzzing against a real directory, which would have caught the inode and device mismatches fixed below.
+4. Opt-in extraction cache keyed by archive hash, for real `dlopen`, `exec` and `mmap`, and Windows reads. Windows
+   reads have it, as `KOH_CACHE` (see `docs/VFS.md`); `dlopen`, `exec` and `mmap` don't yet.
+5. Differential VFS fuzzing against a real directory, which would have caught the inode and device mismatches fixed
+   below. Done as a differential check in `test/apps/vfs`, over a fixed seed's respellings of the tree's paths.
 
 Native cross builds for x86-64 were dropped: both x86-64 targets build natively (macOS without Xcode, Windows
 in MSYS2 CLANG64 under Prism), and the llvm-mingw path and its `x64-pins` were removed.

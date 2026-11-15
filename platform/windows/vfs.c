@@ -128,6 +128,7 @@ static void check_format(void) {
     _exit(70);
   }
 }
+static void cache_init(void);
 void koh_vfs_index(void) {
   sqlite3_stmt *q; size_t n = 0, cap = 64; wchar_t exe[MAX]; WIN32_FILE_ATTRIBUTE_DATA d0;
   InitializeCriticalSection(&mu);
@@ -154,6 +155,7 @@ void koh_vfs_index(void) {
     }
   }
   sqlite3_finalize(q);
+  cache_init();
   /* Linked once every directory exists. A path below a file is ignored, as it can't be reached. */
   for (size_t i = 0; i < tcap; i++) if (tab[i].p) {
     const char *s = strrchr(tab[i].p, '/');
@@ -216,18 +218,10 @@ static void fake_free(F *f) {
 }
 
 extern HANDLE (WINAPI *__real___imp_CreateFileW)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
-/* Copies a db file to a temp file that vanishes when the last handle closes. */
-static HANDLE extract(const char *key, long long sz) {
-  static LONG seq; static sqlite3_stmt *q; wchar_t dir[MAX], path[MAX];
-  if (trace) fprintf(stderr, "VFSOPEN %s\n", key);
-  DWORD n = GetTempPathW(MAX, dir);
-  if (!n) return INVALID_HANDLE_VALUE;
-  swprintf(path, MAX, L"%lskoh-%lu-%ld.tmp", dir, GetCurrentProcessId(), InterlockedIncrement(&seq));
-  HANDLE h = REAL(CreateFileW)(path, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                               0, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, 0);
-  if (h == INVALID_HANDLE_VALUE) return h;
-  SetFileTime(h, &koh_vfs_ft, &koh_vfs_ft, &koh_vfs_ft);
-  /* Only the lookup and a copy of the stored bytes hold the lock; inflating and writing don't. */
+/* Writes a db file's bytes to h. Only the lookup and a copy of the stored bytes hold the lock; inflating and
+   writing don't. */
+static int fill(HANDLE h, const char *key, long long sz) {
+  static sqlite3_stmt *q;
   int ok = 0; char *c = 0, *u = 0; long long m = 0;
   EnterCriticalSection(&mu);
   if (!q) sqlite3_prepare_v2(koh_vfs_db, "select contents from files where path=?", -1, &q, 0);
@@ -245,7 +239,61 @@ static HANDLE extract(const char *key, long long sz) {
   }
   while (ok && m > 0) { DWORD w; if (!WriteFile(h, b, (DWORD)m, &w, 0) || !w) ok = 0; else { b += w; m -= w; } }
   free(u); free(c);
-  if (!ok) { CloseHandle(h); SetLastError(ERROR_READ_FAULT); return INVALID_HANDLE_VALUE; }
+  SetFileTime(h, &koh_vfs_ft, &koh_vfs_ft, &koh_vfs_ft);
+  return ok;
+}
+
+/* KOH_CACHE names a directory to extract into once, rather than to a temp file on every open: each db gets its
+   own directory below it, named by the CRC and size its packer stored, and a file is written there under a temp
+   name and renamed into place, so readers in other processes see all of it or none. Opt in, as it leaves the
+   packed code on disk. */
+static wchar_t cache[MAX]; static size_t cache_n;
+static void cache_init(void) {
+  const wchar_t *c = _wgetenv(L"KOH_CACHE"); sqlite3_int64 n = 0;
+  const unsigned char *d = c && *c ? sqlite3_serialize(koh_vfs_db, "main", &n, SQLITE_SERIALIZE_NOCOPY) : 0;
+  if (!d || n < 72) return;
+  unsigned long crc = (unsigned long)d[68] << 24 | (unsigned long)d[69] << 16 | (unsigned long)d[70] << 8 | d[71];
+  int w = swprintf(cache, MAX, L"%ls\\koh-%08lx-%llx\\", c, crc, (unsigned long long)n);
+  cache_n = w > 0 && w < MAX - 1024 ? (size_t)w : 0;
+  for (wchar_t *s = cache; *s; s++) if (*s == L'/') *s = L'\\';
+}
+/* Each directory of p, failures left for creating the file to report. */
+static void mkdirs(wchar_t *p) {
+  for (wchar_t *s = p + 1; *s; s++) if (*s == L'\\') { *s = 0; CreateDirectoryW(p, 0); *s = L'\\'; }
+}
+static HANDLE cached(const char *key, long long sz) {
+  static LONG seq; wchar_t path[MAX], tmp[MAX]; DWORD sh = FILE_SHARE_READ | FILE_SHARE_DELETE;
+  wcscpy(path, cache);
+  if (!MultiByteToWideChar(CP_UTF8, 0, key, -1, path + cache_n, (int)(MAX - cache_n))) return INVALID_HANDLE_VALUE;
+  for (wchar_t *s = path + cache_n; *s; s++) if (*s == L'/') *s = L'\\';
+  HANDLE h = REAL(CreateFileW)(path, GENERIC_READ, sh, 0, OPEN_EXISTING, 0, 0);
+  LARGE_INTEGER have;
+  if (h != INVALID_HANDLE_VALUE && GetFileSizeEx(h, &have) && have.QuadPart == sz) return h;
+  if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+  mkdirs(path);
+  swprintf(tmp, MAX, L"%ls.%lu-%ld.tmp", path, GetCurrentProcessId(), InterlockedIncrement(&seq));
+  HANDLE t = REAL(CreateFileW)(tmp, GENERIC_WRITE | DELETE, 0, 0, CREATE_NEW, 0, 0);
+  if (t == INVALID_HANDLE_VALUE) return t;
+  int ok = fill(t, key, sz);
+  CloseHandle(t);
+  /* Another process may have put it there first, or have it open; either way it's whole, so use theirs. */
+  if (!ok || !MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING)) DeleteFileW(tmp);
+  if (!ok) { SetLastError(ERROR_READ_FAULT); return INVALID_HANDLE_VALUE; }
+  return REAL(CreateFileW)(path, GENERIC_READ, sh, 0, OPEN_EXISTING, 0, 0);
+}
+
+/* Copies a db file to a temp file that vanishes when the last handle closes, or opens its KOH_CACHE copy. */
+static HANDLE extract(const char *key, long long sz) {
+  static LONG seq; wchar_t dir[MAX], path[MAX];
+  if (trace) fprintf(stderr, "VFSOPEN %s\n", key);
+  if (cache_n) { HANDLE h = cached(key, sz); if (h != INVALID_HANDLE_VALUE) return h; }
+  DWORD n = GetTempPathW(MAX, dir);
+  if (!n) return INVALID_HANDLE_VALUE;
+  swprintf(path, MAX, L"%lskoh-%lu-%ld.tmp", dir, GetCurrentProcessId(), InterlockedIncrement(&seq));
+  HANDLE h = REAL(CreateFileW)(path, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               0, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, 0);
+  if (h == INVALID_HANDLE_VALUE) return h;
+  if (!fill(h, key, sz)) { CloseHandle(h); SetLastError(ERROR_READ_FAULT); return INVALID_HANDLE_VALUE; }
   SetFilePointer(h, 0, 0, FILE_BEGIN);
   return h;
 }

@@ -70,7 +70,7 @@ static int open_self(const char *argv0){
 static void open_db(const char *argv0){
   int fd=open_self(argv0); struct stat st; if(fd<0||fstat(fd,&st)) die("cannot open its own executable");
   if(st.st_size<16) die("no code db appended");
-  unsigned char *m=mmap(0,st.st_size,PROT_READ|PROT_WRITE,MAP_PRIVATE,fd,0); if(m==MAP_FAILED) die("cannot map its own executable");
+  unsigned char *m=mmap(0,st.st_size,PROT_READ,MAP_PRIVATE,fd,0); if(m==MAP_FAILED) die("cannot map its own executable");
   close(fd);
   if(memcmp(m+st.st_size-8,"KOHAKUDB",8)) die("no code db appended");
   unsigned long long n; memcpy(&n,m+st.st_size-16,8);
@@ -99,6 +99,7 @@ int main(int argc,char **argv){
   koh_register_static_exts();
   int ruby=as_ruby();
   char **o=calloc(argc+7,sizeof(char*)); int c=0;
+  if(!o) die("out of memory");
   o[c++]=argv[0]; o[c++]="--disable=gems"; o[c++]="--disable=rubyopt";
   o[c++]="-r"; o[c++]="/__koh__/__boot.rb";
   if(!ruby) o[c++]="/__koh__/app/main.rb";

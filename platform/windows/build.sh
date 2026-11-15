@@ -49,10 +49,6 @@ drop_stdlib_ext() {
 }
 build_app() {
   name=$1; app=$A/$1; EXTA=""; REG=""; DECL=""; GEMLIBS=""; : > $W/$name.skip
-  echo "koh cli sanity:"
-  ruby "$K/exe/koh" --help 2>&1 | head -8 || true
-  echo "gem list:"
-  ruby -e 'p Gem.loaded_specs["kohakutou"]&.version' 2>&1 | head -5 || true
   cp ext/extinit.c $W/extinit.c
   ALLA=$(find ext -name '*.a' | sort | tr '\n' ' ')
   for g in $($PACK closure $M/gems $(cat $app/koh.gems) | tr -d '\r'); do  # Ruby's puts writes CRLF here
@@ -80,7 +76,9 @@ build_app() {
       echo "static ext: $F"
     done
   done
-  if [ -f $app/koh.libs ]; then GEMLIBS="$GEMLIBS -Wl,--start-group -lpq -lpgport -lpgcommon -lpgcommon_shlib -lpgport_shlib -lintl -Wl,--end-group -lwldap32 -lsecur32 -lcrypt32"; fi
+  # A static library's own dependencies aren't in the gem's Makefile, so an app lists them in koh.libs.windows or koh.libs.
+  libs=$app/koh.libs.windows; [ -f $libs ] || libs=$app/koh.libs
+  [ ! -f $libs ] || GEMLIBS="$GEMLIBS $(eval echo "$(tr -d '\r' < $libs | grep -v '^#')")"
 
   echo "gem libs:$GEMLIBS"
   printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void koh_register_static_exts(void){%s}\n' "$DECL" "$REG" > $W/static_exts.h
@@ -115,7 +113,7 @@ build_app() {
     DLLIBS="-L$W $DLLIBS -lbcrypt -lntdll -luserenv -lsecur32 -lncrypt -lole32 -loleaut32 -liphlpapi -lshell32 -lpsapi -lpdh -lpowrprof -lnetapi32 -lsynchronization -lruntimeobject"
   fi
   $CC -O2 -static -fuse-ld=lld $WRAPS $DLWRAP -Wl,--gc-sections -s -o $W/$name.linked.exe \
-    -L$KOH_DEPS_W/lib $W/vfs.o $DLOBJ $W/extinit.o $W/stub.o ${RENAMED:-$ALLA $EXTA enc/libenc.a enc/libtrans.a enc/encinit.o $LIBRUBY} $GEMLIBS $DLLIBS \
+    -L$KOH_DEPS_W/lib $W/vfs.o $DLOBJ $W/extinit.o $W/stub.o ${RENAMED:-$ALLA $EXTA enc/libenc.a enc/libtrans.a enc/encinit.o $LIBRUBY} -Wl,--start-group $GEMLIBS -Wl,--end-group $DLLIBS \
     -lssl -lcrypto -lyaml -lz -lsqlite3 -lffi -lgmp -liconv -llzma $(ruby -e 'print RbConfig::CONFIG["LIBS"]') -lcrypt32 -lws2_32 -luser32 -ladvapi32 -lm
   if [ "${KOH_RUNTIME_ONLY-0}" = 1 ]; then
     cp $W/$name.linked.exe $M/out/$name.exe

@@ -21,7 +21,7 @@ module Kohakutou
       walk = lambda do |name|
         next if seen[name] || exclude.include?(name)
         specs = by_name[name] or next  # bundler itself, which it never locks
-        seen[name] = specs.first
+        seen[name] = Lockfile.pick(specs) { |s| s.platform.to_s }
         specs.flat_map(&:dependencies).each { |d| walk[d.name] }  # a platform's variant can need more than another's
       end
       skipped = grouped_out(File.join(File.dirname(path), 'Gemfile'), without.map(&:to_sym))
@@ -34,13 +34,21 @@ module Kohakutou
       raise Error, "#{path}: #{e.message}"
     end
 
+    # Of a gem's variants, the one for this platform, else the plain gem, else the first. A lock for several
+    # platforms can pin each its own version, and an install can hold variants for more than this one.
+    def self.pick(items)
+      platforms = Gem.platforms.grep(Gem::Platform)
+      items.find { |i| platforms.any? { |pl| pl === Gem::Platform.new(yield(i)) } } ||
+        items.find { |i| yield(i) == Gem::Platform::RUBY } || items.first
+    end
+
     # A variant for a platform has that in its name, so it's only looked for when the plain gem isn't there.
     def full_names(gem_home)
       gems.map do |g|
         plain = "#{g.name}-#{g.version}"
         full = if File.exist?("#{gem_home}/specifications/#{plain}.gemspec") then plain
                else
-                 variant = Dir["#{gem_home}/specifications/#{plain}-*.gemspec"].min
+                 variant = Lockfile.pick(Dir["#{gem_home}/specifications/#{plain}-*.gemspec"].sort) { |f| File.basename(f, '.gemspec').delete_prefix("#{plain}-") }
                  variant or raise Error, "#{g.name} #{g.version} from Gemfile.lock isn't installed in #{gem_home}. Run koh install first"
                  File.basename(variant, '.gemspec')
                end

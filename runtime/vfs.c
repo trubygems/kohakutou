@@ -25,6 +25,7 @@
 #include <zlib.h>
 #ifndef __APPLE__
 #include <sys/vfs.h>
+#include <sys/sysmacros.h>
 #endif
 #ifdef __APPLE__
 #include <dlfcn.h>
@@ -42,6 +43,7 @@
 #define WRAP_I WRAP
 #define SELF(name) __wrap_##name
 #endif
+#define KOH_DEV 0x6b6f68   /* st_dev of every packed file */
 #define ROOT "/__koh__"
 #define KOH_DB_FORMAT 1                                 /* lib/kohakutou/packer.rb writes this */
 extern sqlite3 *koh_vfs_db;
@@ -162,6 +164,7 @@ typedef struct { char *p; long long size; int k; } E;
 static E *tab; static size_t tmask;
 static size_t hsh(const char *s) { size_t h = 5381; while (*s) h = h * 33 + (unsigned char)*s++; return h; }
 static E *slot(const char *k) { size_t i = hsh(k) & tmask; while (tab[i].p && strcmp(tab[i].p, k)) i = (i + 1) & tmask; return &tab[i]; }
+static void oom(void) { fprintf(stderr, "kohakutou: out of memory indexing the packed code\n"); _exit(70); }
 static void unreadable(void) { fprintf(stderr, "kohakutou: the packed database is unreadable: %s\n", sqlite3_errmsg(koh_vfs_db)); _exit(70); }
 void koh_vfs_index(void) {
   sqlite3_stmt *q; size_t n = 0, cap = 64; int format = -1;
@@ -173,16 +176,19 @@ void koh_vfs_index(void) {
   if (sqlite3_prepare_v2(koh_vfs_db, "select count(*) from files", -1, &q, 0) != SQLITE_OK) unreadable();
   sqlite3_step(q); n = sqlite3_column_int64(q, 0); sqlite3_finalize(q);
   while (cap < n * 4) cap *= 2;
-  tab = calloc(cap, sizeof(E)); tmask = cap - 1;
-  sqlite3_prepare_v2(koh_vfs_db, "select path, size from files", -1, &q, 0);
+  if (!(tab = calloc(cap, sizeof(E)))) oom();
+  tmask = cap - 1;
+  if (sqlite3_prepare_v2(koh_vfs_db, "select path, size from files", -1, &q, 0) != SQLITE_OK) unreadable();
   while (sqlite3_step(q) == SQLITE_ROW) {
     const char *p = (const char *)sqlite3_column_text(q, 0); E *e = slot(p);
-    e->p = strdup(p); e->k = 1; e->size = sqlite3_column_int64(q, 1);
+    if (!(e->p = strdup(p))) oom();
+    e->k = 1; e->size = sqlite3_column_int64(q, 1);
     char d[PATH_MAX]; snprintf(d, sizeof d, "%s", p);
     for (char *s = strrchr(d, '/'); s; s = strrchr(d, '/')) {
       *s = 0; E *x = slot(d);
       if (x->p) break;
-      x->p = strdup(d); x->k = 2;
+      if (!(x->p = strdup(d))) oom();
+      x->k = 2;
     }
   }
   sqlite3_finalize(q);
@@ -271,8 +277,7 @@ static int vstat(const char *key, struct stat *st) {
   st->st_nlink = 1; st->st_size = sz; st->st_blksize = 4096; st->st_blocks = (sz + 511) / 512;
   st->st_mtime = st->st_ctime = st->st_atime = koh_vfs_mtime;
   st->st_uid = getuid(); st->st_gid = getgid();
-  unsigned long h = 5381; for (const char *c = key; *c; c++) h = h * 33 + (unsigned char)*c;
-  st->st_ino = h; st->st_dev = 0x6b6f68;
+  st->st_ino = hsh(key); st->st_dev = KOH_DEV;
   return 0;
 }
 /* A fork while another thread holds mu would leave the child's copy locked forever. */
@@ -358,7 +363,7 @@ WRAP(char *, getcwd, (char *b, size_t n)) {
 /* Directories: a fake DIR*, told from a real one by a magic number at its start. A real DIR starts
    with its fd, so nothing limits how many are open and telling them apart needs no lock or registry. */
 #define VD_MAGIC 0x4b4f48564449522aULL
-typedef struct { uint64_t magic; char **names; int n, i, fd; struct dirent e; } VD;
+typedef struct { uint64_t magic; char **names; int n, i, fd; char *dir; struct dirent e; } VD;
 static int isvd(void *d) { return d && ((VD *)d)->magic == VD_MAGIC; }
 /* Each name starts with its d_type, so readdir answers without a stat per entry. */
 static int vd_push(VD *v, int *cap, int type, const char *name, size_t l) {
@@ -373,13 +378,21 @@ static int vd_push(VD *v, int *cap, int type, const char *name, size_t l) {
   v->names[v->n++] = e;
   return 0;
 }
+/* The inode stat gives the entry name in directory dir, so the two agree. */
+static ino_t ino_in(const char *dir, const char *name) {
+  char p[PATH_MAX + NAME_MAX + 2]; const char *s;
+  if (!strcmp(name, ".")) return hsh(dir);
+  if (!strcmp(name, "..")) { s = strrchr(dir, '/'); snprintf(p, sizeof p, "%.*s", s ? (int)(s - dir) : 0, dir); return hsh(p); }
+  snprintf(p, sizeof p, "%s%s%s", dir, dir[0] ? "/" : "", name);
+  return hsh(p);
+}
 static void vd_free(VD *v) {
   for (int i = 0; i < v->n; i++) free(v->names[i]);
-  free(v->names); free(v);
+  free(v->names); free(v->dir); free(v);
 }
 static VD *mkvd(const char *key, int fd) {
   VD *v = calloc(1, sizeof *v); int cap = 16, bad = 0; char last[NAME_MAX + 1] = "";
-  if (!v || !(v->names = malloc(cap * sizeof(char *)))) { free(v); errno = ENOMEM; return 0; }
+  if (!v || !(v->names = malloc(cap * sizeof(char *))) || !(v->dir = strdup(key))) { if (v) free(v->names); free(v); errno = ENOMEM; return 0; }
   v->magic = VD_MAGIC; v->fd = fd;
   if (vd_push(v, &cap, DT_DIR, ".", 1) || vd_push(v, &cap, DT_DIR, "..", 2)) { vd_free(v); errno = ENOMEM; return 0; }
   char lo[PATH_MAX + 2] = "", hi[PATH_MAX + 2] = "\xff";
@@ -419,7 +432,7 @@ WRAP_I(struct dirent *, readdir, (DIR *d)) {
   if (v->i >= v->n) return 0;
   memset(&v->e, 0, sizeof v->e);
   const char *e = v->names[v->i++];
-  v->e.d_ino = 1; v->e.d_type = (unsigned char)e[0];
+  v->e.d_ino = ino_in(v->dir, e + 1); v->e.d_type = (unsigned char)e[0];
   int len = snprintf(v->e.d_name, sizeof v->e.d_name, "%s", e + 1);
 #ifdef __APPLE__
   v->e.d_namlen = len;
@@ -456,6 +469,7 @@ WRAP(int, statx, (int d, const char *p, int f, unsigned m, struct statx *x)) {
   x->stx_mask = STATX_BASIC_STATS; x->stx_mode = s.st_mode; x->stx_nlink = s.st_nlink;
   x->stx_size = s.st_size; x->stx_blksize = s.st_blksize; x->stx_blocks = s.st_blocks;
   x->stx_uid = s.st_uid; x->stx_gid = s.st_gid; x->stx_ino = s.st_ino;
+  x->stx_dev_major = major(s.st_dev); x->stx_dev_minor = minor(s.st_dev);
   x->stx_mtime.tv_sec = x->stx_ctime.tv_sec = x->stx_atime.tv_sec = s.st_mtime;
   return 0;
 }

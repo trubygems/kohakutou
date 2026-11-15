@@ -51,6 +51,13 @@ static void cwd_set(const char *key) {
   ReleaseSRWLockExclusive(&cwdmu);
 }
 static int canon(char *key);
+/* The drive a packed current directory is on: whichever the program named, or was on, when it changed to it. */
+static wchar_t cwd_drive = L'C';
+/* Whether w names __koh__ in any case, as the comparison after it ignores case too. */
+static int has_root(const wchar_t *w) {
+  for (; (w = wcschr(w, L'_')); w++) if (!_wcsnicmp(w, L"__koh__", 7)) return 1;
+  return 0;
+}
 
 static int norm(const char *in, char *out) {            /* canonical key, no leading slash */
   size_t o = 0; const char *s = in; out[0] = 0;
@@ -76,7 +83,7 @@ static int virt(const wchar_t *w, char *key) {
   char u[MAX], a[MAX * 2], n[MAX], c[MAX];
   if (!koh_vfs_db || !w) return 0;
   int cw = cwd_get(c);
-  if (!cw && !wcsstr(w, L"__koh__") && !wcsstr(w, L"__KOH__")) return 0;   /* the common case, kept cheap */
+  if (!cw && !has_root(w)) return 0;   /* the common case, kept cheap */
   if (!WideCharToMultiByte(CP_UTF8, 0, w, -1, u, sizeof u, 0, 0)) return 0;
   for (char *c = u; *c; c++) if (*c == '\\') *c = '/';
   char *s = u;
@@ -107,6 +114,8 @@ static void link_kid(E *e, const char *p) {
   if (s) { char d[MAX]; snprintf(d, sizeof d, "%.*s", (int)(s - p), p); head = &slot(d)->kid; }
   e->sib = *head; *head = (long)(e - tab);
 }
+static void unreadable(void) { fprintf(stderr, "kohakutou: the packed database is unreadable: %s\n", sqlite3_errmsg(koh_vfs_db)); _exit(70); }
+static void oom(void) { fprintf(stderr, "kohakutou: out of memory indexing the packed code\n"); _exit(70); }
 static void check_format(void) {
   sqlite3_stmt *q; int ok = 0, have = 0;
   if (sqlite3_prepare_v2(koh_vfs_db, "pragma user_version", -1, &q, 0) == SQLITE_OK) {
@@ -125,20 +134,23 @@ void koh_vfs_index(void) {
   trace = !!getenv("KOH_TRACE");
   if (GetModuleFileNameW(0, exe, MAX) && GetFileAttributesExW(exe, GetFileExInfoStandard, &d0)) koh_vfs_ft = d0.ftLastWriteTime;
   check_format();
-  sqlite3_prepare_v2(koh_vfs_db, "select count(*) from files", -1, &q, 0); sqlite3_step(q); n = sqlite3_column_int64(q, 0); sqlite3_finalize(q);
+  if (sqlite3_prepare_v2(koh_vfs_db, "select count(*) from files", -1, &q, 0) != SQLITE_OK) unreadable();
+  sqlite3_step(q); n = sqlite3_column_int64(q, 0); sqlite3_finalize(q);
   while (cap < n * 4) cap *= 2;
-  if (!(tab = calloc(cap, sizeof(E)))) { fprintf(stderr, "kohakutou: out of memory\n"); _exit(70); }
+  if (!(tab = calloc(cap, sizeof(E)))) oom();
   tmask = cap - 1; tcap = cap;
-  sqlite3_prepare_v2(koh_vfs_db, "select path, size from files", -1, &q, 0);
+  if (sqlite3_prepare_v2(koh_vfs_db, "select path, size from files", -1, &q, 0) != SQLITE_OK) unreadable();
   while (sqlite3_step(q) == SQLITE_ROW) {
     const char *p = (const char *)sqlite3_column_text(q, 0); E *e = slot(p);
     if (e->p) continue;
-    e->p = strdup(p); e->k = 1; e->size = sqlite3_column_int64(q, 1); e->kid = -1;
+    if (!(e->p = strdup(p))) oom();
+    e->k = 1; e->size = sqlite3_column_int64(q, 1); e->kid = -1;
     char d[MAX]; snprintf(d, sizeof d, "%s", p);
     for (char *s = strrchr(d, '/'); s; s = strrchr(d, '/')) {
       *s = 0; E *x = slot(d);
       if (x->p) break;
-      x->p = strdup(d); x->k = 2; x->kid = -1;
+      if (!(x->p = strdup(d))) oom();
+      x->k = 2; x->kid = -1;
     }
   }
   sqlite3_finalize(q);
@@ -157,6 +169,7 @@ static int kind(const char *key, long long *size) {
   if (size) *size = e->size;
   return e->k;
 }
+int koh_vfs_has(const char *key) { return kind(key, 0) != 0; }
 static DWORD attrs(int k) { return k == 2 ? (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY) : FILE_ATTRIBUTE_READONLY; }
 
 /* Made-up handles: stat handles and directory listings. */
@@ -282,12 +295,20 @@ WRAP(BOOL, GetFileInformationByHandleEx, (HANDLE h, FILE_INFO_BY_HANDLE_CLASS c,
   SetLastError(ERROR_NOT_SUPPORTED);
   return FALSE;
 }
+/* The drive a packed path is named on: a packed cwd's, or else the real cwd's, as Ruby names a rooted path with it. */
+extern DWORD (WINAPI *__real___imp_GetCurrentDirectoryW)(DWORD, LPWSTR);
+static wchar_t drive(void) {
+  char c[MAX]; wchar_t cur[MAX];
+  if (cwd_get(c)) return cwd_drive;
+  if (REAL(GetCurrentDirectoryW)(MAX, cur) && iswalpha(cur[0]) && cur[1] == L':') return cur[0];
+  return L'C';
+}
 /* Ruby turns a directory handle back into a path before listing it. */
 WRAP(DWORD, GetFinalPathNameByHandleW, (HANDLE h, LPWSTR out, DWORD cch, DWORD fl)) {
   F *f = fake_of(h);
   if (!f) return REAL(GetFinalPathNameByHandleW)(h, out, cch, fl);
   wchar_t w[MAX]; char u[MAX];
-  snprintf(u, sizeof u, "\\\\?\\C:\\" ROOT "%s%s", f->key[0] ? "\\" : "", f->key);
+  snprintf(u, sizeof u, "\\\\?\\%c:\\" ROOT "%s%s", (char)drive(), f->key[0] ? "\\" : "", f->key);
   for (char *c = u; *c; c++) if (*c == '/') *c = '\\';
   DWORD l = MultiByteToWideChar(CP_UTF8, 0, u, -1, w, MAX);
   if (!l) return 0;
@@ -439,8 +460,6 @@ WRAP(BOOL, FindClose, (HANDLE h)) {
   if (f) { fake_free(f); return TRUE; }
   return REAL(FindClose)(h);
 }
-/* The drive a packed current directory is on: whichever the program named, or was on, when it changed to it. */
-static wchar_t cwd_drive = L'C';
 /* The kernel can't resolve a path against a directory it has never heard of. */
 static int absolute(const wchar_t *p, wchar_t *out, size_t n) {
   char c[MAX];

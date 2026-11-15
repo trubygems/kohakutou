@@ -41,7 +41,7 @@ void *koh_dl_sym(const char *name) {
 #ifdef KOH_DL
 /* Non-null, and only ever handed back to the functions below. */
 static char handle;
-static char err[512]; static int have_err;
+static _Thread_local char err[512]; static _Thread_local int have_err;   /* per thread, as dlerror is */
 static void set_err(const char *what, const char *name) {
   snprintf(err, sizeof err, "%s: %s", name, what); have_err = 1;
 }

@@ -4,6 +4,7 @@
 require 'fileutils'
 require 'tmpdir'
 require_relative '../lib/kohakutou/app'
+require_relative '../lib/kohakutou/prebuilt'
 
 App = Kohakutou::App
 Lockfile = Kohakutou::Lockfile
@@ -187,6 +188,23 @@ Dir.mktmpdir do |home|
   check 'a requirement picks an older version', Kohakutou::Closure.of(home, %w[web]) == %w[rack-2.2 web-1.0]
   dspec(home, 'other', '1.0', 'rack' => '>= 3')
   refuses('requirements nothing installed meets', 'no installed rack satisfies') { Kohakutou::Closure.of(home, %w[web other]) }
+end
+
+# A gem installed for several platforms resolves to this one's.
+here = Gem::Platform.local.to_s
+Dir.mktmpdir do |home|
+  FileUtils.mkdir_p("#{home}/specifications")
+  ["aaa-other", here].each { |pl| File.write("#{home}/specifications/native-1.0-#{pl}.gemspec", '') }
+  lock = Lockfile.allocate
+  lock.instance_variable_set(:@gems, [Lockfile::Locked.new('native', '1.0')]); lock.instance_variable_set(:@checksums, {})
+  check "an installed variant for #{here} wins", lock.full_names(home) == ["native-1.0-#{here}"]
+end
+check 'a lock variant for this platform wins', Lockfile.pick(['aaa-other', 'ruby', here]) { |p| p } == here
+check 'the plain gem comes next', Lockfile.pick(%w[aaa-other ruby]) { |p| p } == 'ruby'
+
+# Libraries to link, for any OS, keep an app off a prebuilt runtime.
+app('koh.libs.windows' => "-lpq\n") do |dir|
+  check 'a per-OS koh.libs needs linking', Kohakutou::Prebuilt.blockers(dir, App.new(dir)) == ['the app has a koh.libs.windows, which needs linking']
 end
 
 abort "#{$failed} failed" if $failed > 0

@@ -78,7 +78,8 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
     done
   done
   # A static library's own dependencies aren't in the gem's Makefile, so an app lists them in koh.libs.
-  [ ! -f $2/koh.libs ] || GEMLIBS="$GEMLIBS $(eval echo "$(cat $2/koh.libs)")"
+  libs=$2/koh.libs.linux; [ -f $libs ] || libs=$2/koh.libs
+  [ ! -f $libs ] || GEMLIBS="$GEMLIBS $(eval echo "$(grep -v '^#' $libs)")"
   echo "gem libs:$GEMLIBS"
   printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void koh_register_static_exts(void){%s}\n' "$DECL" "$REG" > /w/static_exts.h
 

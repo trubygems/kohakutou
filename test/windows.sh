@@ -48,7 +48,7 @@ for d in "$STAGE"/*/; do
     fi
   fi
   wanted "$name" || continue
-  if [ "$name" != pg ] && { [ -f "$d/koh.service" ] || [ -f "$d/koh.libs" ]; }; then
+  if [ "$name" != pg ] && { [ -f "$d/koh.service" ] || { [ -f "$d/koh.libs" ] && [ ! -f "$d/koh.libs.windows" ]; }; }; then
     SKIP=$((SKIP+1)); row "$name" skip "needs a service or library not linked on Windows"; continue
   fi
   # App gems are installed by build/install-gems.sh; koh.install is Linux-oriented and not reproducible here.

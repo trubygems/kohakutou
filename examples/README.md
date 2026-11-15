@@ -16,7 +16,7 @@ Each one packages a small app around one kind of dependency, and is tested as it
 | [`ffi`](ffi) | FFI on a library linked in, with a callback | Static library through `koh.static` | 17.5 MiB | 8.5 MiB |
 | [`sinatra`](sinatra) | Puma, views and static files from inside the binary | puma | 17.8 MiB | 8.8 MiB |
 | [`rails`](rails) | Rails with Active Record on sqlite3 | nokogiri, sqlite3 and others | 26.1 MiB | 13.5 MiB |
-| [`pg`](pg) | The pg gem on a static libpq, against a real Postgres 17 | libpq through `koh.libs` | 17.6 MiB | 8.6 MiB |
+| [`pg`](pg) | The pg gem on a static libpq, against a real Postgres 17 | libpq through `koh.libs`, or `koh.libs.windows` there | 17.6 MiB | 8.6 MiB |
 | [`pact_broker`](pact_broker) | The spike's own round trip: broker, client, pact-ffi | puma, sqlite3, nokogiri, Rust | 26.5 MiB | 14.0 MiB |
 
 A few things these turned up:

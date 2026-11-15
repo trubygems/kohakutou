@@ -10,7 +10,8 @@ module Kohakutou
     # one replacing an extension of Ruby's, such as json, would load its Ruby files on top of the runtime's native code
     # at another version, which crashes.
     def self.blockers(gem_home, app)
-      reasons = %w[koh.static koh.libs].select { |f| File.exist?("#{app.dir}/#{f}") }.map { |f| "the app has a #{f}, which needs linking" }
+      linked = Dir.glob(%w[koh.static koh.libs koh.libs.*], base: app.dir).sort
+      reasons = linked.map { |f| "the app has a #{f}, which needs linking" }
       return reasons if reasons.any?  # its gems may not be installed, as nothing here could build them
       app.gem_names(gem_home).each do |full|
         spec = Gem::Specification.load("#{gem_home}/specifications/#{full}.gemspec") or raise Error, "no spec: #{full}"

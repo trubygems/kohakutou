@@ -58,6 +58,8 @@ Two ways out, pick one:
 
 ## A. Verify (after A0)
 
+**Done**: every row green on `rosetta` before the 2026-11-15 review.
+
 e8f60d1 changed `runtime/vfs.c` (227 lines), `runtime/stub.c` and `platform/linux/build.sh`, so **Linux needs a run
 too**, not only macOS and Windows. Steps 1 to 3 below are the A0 repro commands run in full; step 4 is one dispatch.
 
@@ -77,6 +79,8 @@ Also remove in this stage, as it is leftover debugging and build-neutral: the `k
 in `platform/windows/build.sh` `build_app`. Fold into stage B's commit to save a run.
 
 ## B. Windows pg libs out of build.sh
+
+**Done 2026-11-15**, with the debug lines above: each OS reads `koh.libs.<os>`, else `koh.libs`; see `REVIEW.md`.
 
 Today: `platform/windows/build.sh:83` adds a fixed pg list whenever `koh.libs` exists, ignoring its content.
 Linux and macOS read the file. `examples/pg/koh.libs` holds `-lpgcommon_shlib -lpgport_shlib`, which is not what

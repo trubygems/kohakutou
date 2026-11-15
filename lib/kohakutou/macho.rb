@@ -96,7 +96,10 @@ module Kohakutou
 
     def self.round_up(n, to) = (n + to - 1) / to * to
     def self.slots(size, page) = (size + page - 1) / page
-    def self.put(bytes, at, format, *values) = bytes[at, values.pack(format).bytesize] = values.pack(format)
+    def self.put(bytes, at, format, *values)
+      packed = values.pack(format)
+      bytes[at, packed.bytesize] = packed
+    end
 
     def self.sign_page(bin)
       SIGN_PAGE[bin[4, 4].unpack1('L<') == CPU_ARM64 ? :arm64 : :x86_64]

@@ -93,7 +93,8 @@ build_app() {
     done
   done
   # A static library's own dependencies aren't in the gem's Makefile, so an app lists them in koh.libs, as on Linux.
-  if [ -f $app/koh.libs ]; then for tok in $(eval echo "$(cat $app/koh.libs)"); do add_lib "$tok"; done; fi
+  libs=$app/koh.libs.macos; [ -f $libs ] || libs=$app/koh.libs
+  if [ -f $libs ]; then for tok in $(eval echo "$(grep -v '^#' $libs)"); do add_lib "$tok"; done; fi
 
   echo "gem libs:$GEMLIBS"
   printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void koh_register_static_exts(void){%s}\n' "$DECL" "$REG" > $W/static_exts.h

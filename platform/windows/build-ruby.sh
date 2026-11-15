@@ -64,7 +64,13 @@ make -j8 > ../make1.log 2>&1 || true
 N=$RBPFX-ucrt-ruby$(echo $KOH_RUBY_SERIES | tr -d .)0
 if ! make $N.def >> ../make1.log 2>&1; then
   # A miniruby that crashes says nothing, so say how: the Windows exception code, and what make ran it with.
-  [ ! -f miniruby.exe ] || { ./miniruby.exe -v; cmd //c 'miniruby.exe -e "p 1" & echo miniruby exit %ERRORLEVEL%'; make -n $N.def 2>&1 | grep -m3 -i miniruby; }
+  T=$(sed -n 's/^make: \*\*\* \[[^]]*: \([^]]*\)\] Segmentation fault.*/\1/p' ../make1.log | head -1)
+  if [ -n "$T" ] && [ -f miniruby.exe ]; then
+    C=$(make -n "$T" 2>/dev/null | sed -e ':a' -e '/\\$/N; s/\\\n//; ta' | grep -m1 'miniruby.exe')
+    echo "crashed making $T: $C"
+    pacman -S --noconfirm --needed "$MINGW_PACKAGE_PREFIX-gdb" >/dev/null 2>&1 || true
+    eval "gdb -batch -ex run -ex bt -ex 'info registers rip rsp' -ex 'x/6i \$pc' --args $C" 2>&1 | tail -60
+  fi
   fail ../make1.log "make $N.def"
 fi
 llvm-dlltool -m $DLLTOOL_M -D ruby.exe -d $N.def -l lib$N.a

@@ -14,7 +14,6 @@ From a full read of `rosetta` after every row went green. Fixed items have moved
 ### Performance
 
 - Windows copies every packed file opened for reading to a temp file, every time. Spike 4 would help here most.
-- The start-up CRC can only be skipped (`KOH_VERIFY=0`) on Apple arm64. Windows Authenticode covers it too.
 
 ### Maintainability
 
@@ -68,6 +67,8 @@ in MSYS2 CLANG64 under Prism), and the llvm-mingw path and its `x64-pins` were r
   job didn't have (no `unzip` or `ruby`), so its layer keys couldn't match main's.
 - The built `.gem` is no longer tracked; `.gitignore` covers `*.gem` and `.claude/worktrees/`.
 - `docs/windows-x64-matrix.md` describes the x64 build as it is.
+- `KOH_VERIFY=0` skips the start-up CRC on Windows too, where WDAC or Smart App Control checks the Authenticode
+  signature that covers the section. On by default, as Windows doesn't otherwise check it at launch.
 
 ## Resolved, from the 2026-11-12 review
 

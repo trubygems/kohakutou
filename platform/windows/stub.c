@@ -18,6 +18,11 @@ static void open_db(void){
   for(int i=0;i<nt->FileHeader.NumberOfSections;i++)
     if(!memcmp(s[i].Name,".kohdb\0",8)){ data=base+s[i].VirtualAddress; n=s[i].Misc.VirtualSize; }
   if(n<72) die("no code db section");
+  /* An Authenticode signature covers the section, so where Windows checks it at launch (WDAC, Smart App Control) the
+     CRC repeats that work, touching every page at start. KOH_VERIFY=0 skips it, as on Apple silicon. Windows doesn't
+     check a signature on every launch otherwise, so the CRC is on by default. */
+  const char *verify = getenv("KOH_VERIFY");
+  if (!(verify && !strcmp(verify, "0")))
   { unsigned long expected = (unsigned long)data[68] << 24 | (unsigned long)data[69] << 16 | (unsigned long)data[70] << 8 | (unsigned long)data[71];
     unsigned long got = crc32(0, data, 68);
     got = crc32(got, data + 72, n - 72);

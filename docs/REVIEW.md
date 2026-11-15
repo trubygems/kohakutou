@@ -18,8 +18,8 @@ From a full read of `rosetta` after every row went green. Fixed items have moved
 
 ### Maintainability
 
-- The extension-linking loop exists three times in shell and reads mkmf Makefiles with `sed`. Stage C
-  (`koh exts`, then `koh link`).
+- The extension-linking loop exists three times in shell and reads mkmf Makefiles with `sed`. Stage C: `koh exts`
+  (C1) does the same in Ruby, tested in `test/exts_test.rb`, but no build uses it until the C2 shadow run agrees.
 - The POSIX and Windows VFS each have their own normalising, hash, format check and index build. One shared index
   file would do for both.
 
@@ -62,7 +62,8 @@ in MSYS2 CLANG64 under Prism), and the llvm-mingw path and its `x64-pins` were r
   file identity (volume and file index), not path spelling.
 - `join.rb` checks the file is longer than the trailer; `macho.rb` `put` packs once; `cdl.c`'s `dlerror` message is
   per thread.
-- `platform/windows/build.sh` no longer prints its debug lines.
+- `platform/windows/build.sh` no longer prints its debug lines; Linux deletes a gem's old archive before `ar`, as
+  macOS and Windows did, so a stale object can't link.
 - `release-runtime.yml` collects Windows x64 too, with the same MSYS2 packages as `kohakutou.yml`, which the arm64
   job didn't have (no `unzip` or `ruby`), so its layer keys couldn't match main's.
 - The built `.gem` is no longer tracked; `.gitignore` covers `*.gem` and `.claude/worktrees/`.

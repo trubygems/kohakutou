@@ -125,6 +125,7 @@ if wanted macho; then
   if ruby "$K/test/pe_test.rb" > "$LOGS/pe.log" 2>&1; then pass pe; else fail pe "see $LOGS/pe.log"; fi
   if ruby "$K/test/prune_test.rb" > "$LOGS/prune.log" 2>&1; then pass prune; else fail prune "see $LOGS/prune.log"; fi
   if ruby "$K/test/app_test.rb" > "$LOGS/app.log" 2>&1; then pass app; else fail app "see $LOGS/app.log"; fi
+  if ruby "$K/test/exts_test.rb" > "$LOGS/exts.log" 2>&1; then pass exts; else fail exts "see $LOGS/exts.log"; fi
 fi
 
 # What koh made has to be valid to Apple's tools, though it used none of them, and to run.

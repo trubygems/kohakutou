@@ -118,6 +118,11 @@ is proven against the shell on every platform before the shell is deleted. That 
 
 ### C1. `koh exts` (new command, `lib/kohakutou/exts.rb`), unused by builds
 
+**Done 2026-11-15.** Differences from below: `NM`, `AR` and `MAKE` may carry arguments (the tests run their stubs
+through `sh`, as Windows' Ruby ignores `#!`); `ruby extconf.rb` fails loudly everywhere, not only on Windows; an empty
+`TARGET` says "no native code" on every OS. `ALLA` is in Ruby's byte order where the shell used `sort`'s locale
+order, which C2 will show if it matters. Run with `--no-build` for C2.
+
 `koh exts --gems GEM_HOME --app DIR --work W --ruby-build RB --os linux|macos|windows [--min]`
 
 Does what the loop does today, per gem in `Closure.of`:

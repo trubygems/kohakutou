@@ -89,6 +89,7 @@ if [ -z "$ONLY" ]; then
   unit macho "the Mach-O rewriter on a made-up binary"
   unit pe "the PE rewriter on a made-up binary"
   unit app "reading Gemfile.lock and koh.yml"
+  unit exts "finding and archiving gem extensions"
 fi
 # What a smaller OpenSSL could break: digests, ciphers, keys and TLS, against itself.
 expect_line() {  # <row> <wanted last line> <docker run args...>

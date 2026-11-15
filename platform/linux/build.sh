@@ -64,7 +64,7 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
       drop_stdlib_ext "${P:+$P/}$T"
       LIB=$(echo "${P:+$P/}$T" | tr / _)
       ( cd $d && make -j8 >/w/make.log 2>&1 ) || { tail -30 /w/make.log; echo "make failed: $d"; exit 1; }
-      ( cd $d && ar rcs /w/gem_$LIB.a $(sed -n 's/^OBJS = //p' Makefile) )
+      ( cd $d && rm -f /w/gem_$LIB.a && ar rcs /w/gem_$LIB.a $(sed -n 's/^OBJS = //p' Makefile) )
       EXTA="$EXTA /w/gem_$LIB.a"
       # Whatever the extension links against (nokogiri's libxml2.a and friends) joins the final link.
       for tok in $(sed -n 's/^LIBS = //p' $d/Makefile); do

@@ -238,6 +238,7 @@ jobs:
           "$RUBY" test/pe_test.rb
           "$RUBY" test/app_test.rb
           "$RUBY" test/prune_test.rb
+          "$RUBY" test/exts_test.rb
 
       - name: Build the binaries
         run: bash platform/windows/build.sh

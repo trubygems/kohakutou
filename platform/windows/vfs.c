@@ -219,6 +219,8 @@ static HANDLE extract(const char *key, long long sz) {
   return h;
 }
 
+/* A trailing separator asks for a directory, which NTFS refuses to open a file as. */
+static int dir_only(const wchar_t *p) { size_t l = wcslen(p); return l && (p[l - 1] == L'\\' || p[l - 1] == L'/'); }
 #define WRITES (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE | WRITE_DAC | WRITE_OWNER)
 #define READS (GENERIC_READ | GENERIC_EXECUTE | FILE_READ_DATA | FILE_EXECUTE)
 WRAP(HANDLE, CreateFileW, (LPCWSTR p, DWORD acc, DWORD sh, LPSECURITY_ATTRIBUTES sa, DWORD cr, DWORD fl, HANDLE t)) {
@@ -227,9 +229,7 @@ WRAP(HANDLE, CreateFileW, (LPCWSTR p, DWORD acc, DWORD sh, LPSECURITY_ATTRIBUTES
   int k = kind(key, &sz);
   if ((acc & WRITES) || cr == CREATE_NEW || cr == CREATE_ALWAYS || cr == TRUNCATE_EXISTING) { SetLastError(ERROR_ACCESS_DENIED); return INVALID_HANDLE_VALUE; }
   if (!k) { SetLastError(ERROR_FILE_NOT_FOUND); return INVALID_HANDLE_VALUE; }
-  /* A trailing separator asks for a directory, which NTFS refuses for a file. */
-  size_t pl = wcslen(p);
-  if (k == 1 && pl && (p[pl - 1] == L'\\' || p[pl - 1] == L'/')) { SetLastError(ERROR_DIRECTORY); return INVALID_HANDLE_VALUE; }
+  if (k == 1 && dir_only(p)) { SetLastError(ERROR_DIRECTORY); return INVALID_HANDLE_VALUE; }
   /* A directory opens only with FILE_FLAG_BACKUP_SEMANTICS, as on NTFS; Ruby's open of one then reports EISDIR. */
   if (k == 2) {
     if (!(fl & FILE_FLAG_BACKUP_SEMANTICS)) { SetLastError(ERROR_ACCESS_DENIED); return INVALID_HANDLE_VALUE; }
@@ -490,6 +490,7 @@ static int do_wopen(const wchar_t *p, int fl, int pm, int (*real)(const wchar_t 
   if (fl & (_O_WRONLY | _O_RDWR | _O_CREAT | _O_TRUNC)) { errno = EACCES; return -1; }
   if (!k) { errno = ENOENT; return -1; }
   if (k == 2) { errno = EACCES; return -1; }
+  if (dir_only(p)) { SetLastError(ERROR_DIRECTORY); errno = ENOTDIR; return -1; }
   HANDLE h = extract(key, sz);
   if (h == INVALID_HANDLE_VALUE) { errno = EIO; return -1; }
   int fd = _open_osfhandle((intptr_t)h, fl & (_O_TEXT | _O_RDONLY | _O_APPEND));

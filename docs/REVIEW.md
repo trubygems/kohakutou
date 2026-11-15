@@ -5,7 +5,8 @@ sound design. The weak points are the edges of the VFS, the shell that links ext
 
 ## Open, 2026-11-15
 
-From a full read of `rosetta` after every row went green. Fixed items have moved to "Resolved" below.
+From a full read of `rosetta` after every row went green, since merged to `main`. Fixed items have moved to
+"Resolved" below.
 
 ### Correctness
 
@@ -18,14 +19,13 @@ From a full read of `rosetta` after every row went green. Fixed items have moved
 ### Maintainability
 
 - The extension-linking loop exists three times in shell and reads mkmf Makefiles with `sed`. Stage C: `koh exts`
-  (C1) does the same in Ruby, tested in `test/exts_test.rb`, but no build uses it until the C2 shadow run agrees.
-  C3, switching over, waits on that run.
+  (C1) does the same in Ruby, tested in `test/exts_test.rb`, and the C2 shadow run agrees with every platform's
+  loop. C3, switching the builds over, is next (`docs/PLAN-outstanding.md`).
 
 ### Tests, CI and release
 
-- The MSYS2 packages can be pinned (`platform/windows/msys2-lock.sh`), but no lock is committed until a green run
-  records one, so until then the Windows toolchain moves with MSYS2.
 - The Windows x64 release is wired up but hasn't run end to end yet.
+- `experiments/unseen.sh`'s `curl` checks of the broker fail on CI without failing the job.
 
 ### By design
 
@@ -91,6 +91,13 @@ in MSYS2 CLANG64 under Prism), and the llvm-mingw path and its `x64-pins` were r
   `runtime/vfs.c`: a path under a packed file fails with `ENOTDIR`, not `ENOENT`; `.`, `..` and a trailing slash
   need what comes before them to be a directory, as the kernel walks it; a packed directory's size isn't 0; and
   `fstat` of a packed file's descriptor gives the packed file's inode and device, not its copy's.
+- On Windows, the same check found three, fixed in `platform/windows/vfs.c`: a packed directory opens only with
+  `FILE_FLAG_BACKUP_SEMANTICS`, as on NTFS, where a made-up handle had crashed Ruby's `fcntl`; a packed file named
+  with a trailing separator fails with `ERROR_DIRECTORY` (`ENOTDIR`) through both `CreateFileW` and `_wopen`; and
+  `GetFileInformationByHandleEx` answers `FileIdInfo`, which `File.identical?` needs. The check no longer compares
+  `zero?` for directories, whose size is the file system's own.
+- The Windows toolchain is pinned: `platform/windows/msys2-arm64.lock` and `msys2-x64.lock` hold run 661's
+  packages, which `msys2-lock.sh apply` installs from repo.msys2.org.
 
 ## Resolved, from the 2026-11-12 review
 

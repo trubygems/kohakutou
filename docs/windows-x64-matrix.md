@@ -16,7 +16,7 @@ Windows x86-64 builds natively in MSYS2's CLANG64, alongside arm64 in CLANGARM64
   the same MSYS2 setup as `kohakutou.yml`, since the layer key includes the location and the installed packages.
 - Not yet run end to end: the first `rel-*` tag after main publishes an x64 layer will show it.
 
-## Left
+## Pinning
 
-- No `platform/windows/msys2-<arch>.lock` is committed yet, so the toolchain still moves with MSYS2. Each CI run
-  records its packages as `msys2-packages.log` in its logs artifact; commit a green run's as the lock.
+`platform/windows/msys2-x64.lock` (and `msys2-arm64.lock`) pin MSYS2's packages to a green run's. Each CI run records
+its packages as `msys2-packages.log` in its logs artifact; to move the toolchain, commit a green run's as the lock.

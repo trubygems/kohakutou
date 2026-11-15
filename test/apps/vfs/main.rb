@@ -244,5 +244,88 @@ t('GEM_PATH stays out of child processes') { Gem.path; !ENV.key?('GEM_PATH') }
 t('RubyGems still finds packed gems') { Gem.path.include?(File.expand_path('/__koh__')) }
 t('a debug eval in the environment does nothing') { !File.read('/__koh__/__boot.rb').include?('KOH_DEBUG_EVAL') }
 
+# Differential: the same questions of the db and of a real copy of it must get the same answers. The paths are the
+# tree's own, spelt with ., x/.., doubled and trailing slashes and missing names, drawn from a fixed seed so every
+# platform asks the same. A mismatch prints the path and both answers.
+require 'find'
+require 'digest'
+require 'fileutils'
+SEED = Integer(ENV.fetch('KOH_VFS_SEED', '1'))
+COPY = File.realpath(Dir.mktmpdir('koh-vfs-diff'))  # macOS's tmp is a symlink, Windows' may be a short name
+TREE = []
+Find.find(ROOT) do |f|
+  rel = f.delete_prefix(ROOT)
+  TREE << rel
+  File.directory?(f) ? FileUtils.mkdir_p(COPY + rel) : File.binwrite(COPY + rel, File.binread(f))
+end
+QUERIES = begin
+  rng = Random.new(SEED)
+  pick = ->(a) { a[rng.rand(a.size)] }
+  names = TREE.flat_map { |r| r.split('/') }.reject(&:empty?).uniq.sort
+  ([''] + TREE + Array.new(300) do
+    parts = pick[TREE].split('/').reject(&:empty?)
+    case rng.rand(7)
+    when 0 then parts.insert(rng.rand(parts.size + 1), '.')
+    when 1 then parts.insert(rng.rand(parts.size + 1), pick[names], '..')  # inside the root, never above it
+    when 2 then parts << 'nope'
+    when 3 then parts << pick[names]
+    when 4 then parts.insert(rng.rand(parts.size + 1), '')                # a doubled slash
+    end
+    q = parts.empty? ? '' : "/#{parts.join('/')}"
+    rng.rand(4).zero? ? "#{q}/" : q
+  end).uniq
+end
+
+# An answer, or the error raised instead, with the root's own spelling taken out. As bytes, as a listing's names
+# and a path built from them can come back in different encodings.
+def unroot(v, root)
+  case v
+  when String then v.b.gsub(root.b, '<root>')
+  when Array then v.map { |x| unroot(x, root) }
+  else v
+  end
+end
+
+def answer(root)
+  unroot(yield, root)
+rescue SystemCallError, IOError => e
+  e.class.name
+end
+
+def agree(op)
+  QUERIES.each do |q|
+    db = answer(ROOT) { yield(ROOT + q, ROOT) }
+    real = answer(COPY) { yield(COPY + q, COPY) }
+    next if db == real
+    puts "  #{op} #{q.inspect}, seed #{SEED}: db #{db.inspect}, real #{real.inspect}"
+    return false
+  end
+  true
+end
+
+t('differential: exist? file? directory? zero? readable?') do
+  agree('predicates') { |p| [File.exist?(p), File.file?(p), File.directory?(p), File.zero?(p), File.readable?(p)] }
+end
+t('differential: ftype and size') { agree('ftype') { |p| [File.ftype(p), File.directory?(p) ? nil : File.size(p)] } }
+t('differential: read') { agree('read') { |p| Digest::SHA256.hexdigest(File.binread(p)) } }
+t('differential: children') { agree('children') { |p| Dir.children(p).sort } }
+t('differential: entries') { agree('entries') { |p| Dir.entries(p).sort } }
+t('differential: realpath') { agree('realpath') { |p| File.realpath(p) } }
+t('differential: glob') { agree('glob') { |p| [Dir.glob(p), Dir.glob("#{p}/*").sort, Dir.glob("#{p}/**/*").sort] } }
+# Two spellings of one entry are the same file, by stat, by an open descriptor and by File.identical?.
+t('differential: identity') do
+  agree('identity') do |p, root|
+    c = File.realpath(p)
+    s, sc = File.stat(p), File.stat(c)
+    same = [s.ino == sc.ino, s.dev == sc.dev, File.identical?(p, c)]
+    same << File.open(p) { |f| f.stat.ino == s.ino && f.stat.dev == s.dev } if s.file?
+    same
+  end
+end
+t('differential: stat') do
+  agree('stat') { |p| s = File.stat(p); [s.ftype, s.file? ? s.size : nil, s.readable?, s.directory?, s.symlink?] }
+end
+FileUtils.rm_rf(COPY)
+
 abort("vfs: failed after #{$checks} checks") if $failed
 puts "vfs: #{$checks} checks passed"

@@ -19,8 +19,6 @@ From a full read of `rosetta` after every row went green. Fixed items have moved
 
 - The extension-linking loop exists three times in shell and reads mkmf Makefiles with `sed`. Stage C: `koh exts`
   (C1) does the same in Ruby, tested in `test/exts_test.rb`, but no build uses it until the C2 shadow run agrees.
-- The POSIX and Windows VFS each have their own normalising, hash, format check and index build. One shared index
-  file would do for both.
 
 ### Tests, CI and release
 
@@ -72,6 +70,9 @@ in MSYS2 CLANG64 under Prism), and the llvm-mingw path and its `x64-pins` were r
 - `docs/windows-x64-matrix.md` describes the x64 build as it is.
 - `KOH_VERIFY=0` skips the start-up CRC on Windows too, where WDAC or Smart App Control checks the Authenticode
   signature that covers the section. On by default, as Windows doesn't otherwise check it at launch.
+- The POSIX and Windows VFS share one index, `runtime/vfs-index.h`: normalising, the hash (ignoring case on
+  Windows), the format check and the index build, with each directory linking its entries. POSIX listings use those
+  links too, rather than a range query under the lock.
 
 ## Resolved, from the 2026-11-12 review
 

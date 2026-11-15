@@ -22,9 +22,10 @@
 #include <wchar.h>
 #define ROOT "__koh__"
 #define RL (sizeof ROOT - 1)
-#define KOH_DB_FORMAT 1   /* lib/kohakutou/version.rb writes this as the db's user_version */
 #define MAX 4096
-extern sqlite3 *koh_vfs_db;
+#define KOH_KEY_MAX MAX
+#define KOH_NOCASE
+#include "../../runtime/vfs-index.h"
 
 #define WRAP(ret, name, args) \
   extern ret (WINAPI *__real___imp_##name) args; \
@@ -50,7 +51,6 @@ static void cwd_set(const char *key) {
   InterlockedExchange(&vcwd_on, key != 0);
   ReleaseSRWLockExclusive(&cwdmu);
 }
-static int canon(char *key);
 /* The drive a packed current directory is on: whichever the program named, or was on, when it changed to it. */
 static wchar_t cwd_drive = L'C';
 /* Whether w names __koh__ in any case, as the comparison after it ignores case too. */
@@ -59,22 +59,6 @@ static int has_root(const wchar_t *w) {
   return 0;
 }
 
-static int norm(const char *in, char *out) {            /* canonical key, no leading slash */
-  size_t o = 0; const char *s = in; out[0] = 0;
-  while (*s) {
-    while (*s == '/') s++;
-    const char *e = s; while (*e && *e != '/') e++;
-    size_t l = e - s;
-    if (l == 2 && s[0] == '.' && s[1] == '.') { while (o > 0 && out[--o] != '/') {} out[o] = 0; }
-    else if (l && !(l == 1 && s[0] == '.')) {
-      if (o + l + 2 >= MAX) return 0;
-      if (o) out[o++] = '/';
-      memcpy(out + o, s, l); o += l; out[o] = 0;
-    }
-    s = e;
-  }
-  return 1;
-}
 static int reserved(const char *s) {
   return !_stricmp(s, "NUL") || !_stricmp(s, "CON") || !_stricmp(s, "CONIN$") || !_stricmp(s, "CONOUT$");
 }
@@ -100,78 +84,15 @@ static int virt(const wchar_t *w, char *key) {
   return 1;
 }
 
-/* Immutable index of every file and directory, built once before Ruby starts; lookups take no lock. */
-/* Paths compare as NTFS does by default, ignoring ASCII case; a pack holding two spellings keeps the first.
-   Each directory links its entries, kid then sib, so a listing touches only them. */
-typedef struct { char *p; long long size; int k; long kid, sib; } E;
-static E *tab; static size_t tmask, tcap; static long root_kid = -1;
-static size_t hsh(const char *s) { size_t h = 5381; while (*s) h = h * 33 + (unsigned char)tolower((unsigned char)*s++); return h; }
-static E *slot(const char *k) { size_t i = hsh(k) & tmask; while (tab[i].p && _stricmp(tab[i].p, k)) i = (i + 1) & tmask; return &tab[i]; }
-/* Respells key as the pack does, which is what the db is queried with. */
-static int canon(char *key) { if (!key[0]) return 1; E *e = slot(key); if (!e->p) return 0; strcpy(key, e->p); return 1; }
-static void link_kid(E *e, const char *p) {
-  const char *s = strrchr(p, '/'); long *head = &root_kid;
-  if (s) { char d[MAX]; snprintf(d, sizeof d, "%.*s", (int)(s - p), p); head = &slot(d)->kid; }
-  e->sib = *head; *head = (long)(e - tab);
-}
-static void unreadable(void) { fprintf(stderr, "kohakutou: the packed database is unreadable: %s\n", sqlite3_errmsg(koh_vfs_db)); _exit(70); }
-static void oom(void) { fprintf(stderr, "kohakutou: out of memory indexing the packed code\n"); _exit(70); }
-static void check_format(void) {
-  sqlite3_stmt *q; int ok = 0, have = 0;
-  if (sqlite3_prepare_v2(koh_vfs_db, "pragma user_version", -1, &q, 0) == SQLITE_OK) {
-    if (sqlite3_step(q) == SQLITE_ROW) { have = sqlite3_column_int(q, 0); ok = 1; }
-    sqlite3_finalize(q);
-  }
-  if (!ok) { fprintf(stderr, "kohakutou: the packed database is unreadable\n"); _exit(70); }
-  if (have != KOH_DB_FORMAT) {
-    fprintf(stderr, "kohakutou: the packed code is format %d, but this runtime reads format %d. Pack the app again with this version.\n", have, KOH_DB_FORMAT);
-    _exit(70);
-  }
-}
 static void cache_init(void);
 void koh_vfs_index(void) {
-  sqlite3_stmt *q; size_t n = 0, cap = 64; wchar_t exe[MAX]; WIN32_FILE_ATTRIBUTE_DATA d0;
+  wchar_t exe[MAX]; WIN32_FILE_ATTRIBUTE_DATA d0;
   InitializeCriticalSection(&mu);
   trace = !!getenv("KOH_TRACE");
   if (GetModuleFileNameW(0, exe, MAX) && GetFileAttributesExW(exe, GetFileExInfoStandard, &d0)) koh_vfs_ft = d0.ftLastWriteTime;
-  check_format();
-  if (sqlite3_prepare_v2(koh_vfs_db, "select count(*) from files", -1, &q, 0) != SQLITE_OK) unreadable();
-  sqlite3_step(q); n = sqlite3_column_int64(q, 0); sqlite3_finalize(q);
-  while (cap < n * 4) cap *= 2;
-  if (!(tab = calloc(cap, sizeof(E)))) oom();
-  tmask = cap - 1; tcap = cap;
-  if (sqlite3_prepare_v2(koh_vfs_db, "select path, size from files", -1, &q, 0) != SQLITE_OK) unreadable();
-  while (sqlite3_step(q) == SQLITE_ROW) {
-    const char *p = (const char *)sqlite3_column_text(q, 0); E *e = slot(p);
-    if (e->p) continue;
-    if (!(e->p = strdup(p))) oom();
-    e->k = 1; e->size = sqlite3_column_int64(q, 1); e->kid = -1;
-    char d[MAX]; snprintf(d, sizeof d, "%s", p);
-    for (char *s = strrchr(d, '/'); s; s = strrchr(d, '/')) {
-      *s = 0; E *x = slot(d);
-      if (x->p) break;
-      if (!(x->p = strdup(d))) oom();
-      x->k = 2; x->kid = -1;
-    }
-  }
-  sqlite3_finalize(q);
+  build_index();
   cache_init();
-  /* Linked once every directory exists. A path below a file is ignored, as it can't be reached. */
-  for (size_t i = 0; i < tcap; i++) if (tab[i].p) {
-    const char *s = strrchr(tab[i].p, '/');
-    if (s) { char d[MAX]; snprintf(d, sizeof d, "%.*s", (int)(s - tab[i].p), tab[i].p); if (slot(d)->k != 2) continue; }
-    link_kid(&tab[i], tab[i].p);
-  }
 }
-/* 0 none, 1 file, 2 dir */
-static int kind(const char *key, long long *size) {
-  if (!key[0]) { if (size) *size = 0; return 2; }
-  E *e = slot(key);
-  if (!e->p) return 0;
-  if (size) *size = e->size;
-  return e->k;
-}
-int koh_vfs_has(const char *key) { return kind(key, 0) != 0; }
 static DWORD attrs(int k) { return k == 2 ? (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY) : FILE_ATTRIBUTE_READONLY; }
 
 /* Made-up handles: stat handles and directory listings. */

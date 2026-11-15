@@ -45,8 +45,8 @@
 #endif
 #define KOH_DEV 0x6b6f68   /* st_dev of every packed file */
 #define ROOT "/__koh__"
-#define KOH_DB_FORMAT 1                                 /* lib/kohakutou/packer.rb writes this */
-extern sqlite3 *koh_vfs_db;
+#define KOH_KEY_MAX PATH_MAX
+#include "vfs-index.h"
 extern time_t koh_vfs_mtime;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 /* The virtual cwd, non-empty while cwd is in the db. Lookups copy it under cwdmu, and vcwd_on lets one
@@ -119,22 +119,6 @@ static void vf_del(int fd) {
   pthread_mutex_unlock(&mu);
 }
 
-static int norm(const char *in, char *out) {            /* canonical key, no leading slash */
-  char t[PATH_MAX * 2]; size_t o = 0;
-  if (snprintf(t, sizeof t, "%s", in) >= (int)sizeof t) return 0;
-  char *sv, *s = strtok_r(t, "/", &sv);
-  out[0] = 0;
-  while (s) {
-    if (!strcmp(s, "..")) { while (o > 0 && out[--o] != '/'); out[o] = 0; }
-    else if (strcmp(s, ".")) {
-      if (o + strlen(s) + 2 >= PATH_MAX) return 0;
-      if (o) out[o++] = '/';
-      strcpy(out + o, s); o += strlen(s);
-    }
-    s = strtok_r(0, "/", &sv);
-  }
-  return 1;
-}
 static int virt(const char *p, char *key) {             /* 1 if p lives in the db; key is db path */
   char a[PATH_MAX * 2], n[PATH_MAX], c[PATH_MAX];
   if (!koh_vfs_db || !p) return 0;
@@ -159,49 +143,7 @@ static int virt_at(int dfd, const char *p, char *key) {
   }
   return virt(p, key);
 }
-/* Immutable index of every file and directory, built once before Ruby starts; lookups need no SQL or lock. */
-typedef struct { char *p; long long size; int k; } E;
-static E *tab; static size_t tmask;
-static size_t hsh(const char *s) { size_t h = 5381; while (*s) h = h * 33 + (unsigned char)*s++; return h; }
-static E *slot(const char *k) { size_t i = hsh(k) & tmask; while (tab[i].p && strcmp(tab[i].p, k)) i = (i + 1) & tmask; return &tab[i]; }
-static void oom(void) { fprintf(stderr, "kohakutou: out of memory indexing the packed code\n"); _exit(70); }
-static void unreadable(void) { fprintf(stderr, "kohakutou: the packed database is unreadable: %s\n", sqlite3_errmsg(koh_vfs_db)); _exit(70); }
-void koh_vfs_index(void) {
-  sqlite3_stmt *q; size_t n = 0, cap = 64; int format = -1;
-  if (sqlite3_prepare_v2(koh_vfs_db, "pragma user_version", -1, &q, 0) != SQLITE_OK) unreadable();
-  if (sqlite3_step(q) == SQLITE_ROW) format = sqlite3_column_int(q, 0);
-  sqlite3_finalize(q);
-  if (format < 0) unreadable();
-  if (format != KOH_DB_FORMAT) { fprintf(stderr, "kohakutou: the packed code is format %d, but this runtime reads format %d. Pack the app again with this version.\n", format, KOH_DB_FORMAT); _exit(70); }
-  if (sqlite3_prepare_v2(koh_vfs_db, "select count(*) from files", -1, &q, 0) != SQLITE_OK) unreadable();
-  sqlite3_step(q); n = sqlite3_column_int64(q, 0); sqlite3_finalize(q);
-  while (cap < n * 4) cap *= 2;
-  if (!(tab = calloc(cap, sizeof(E)))) oom();
-  tmask = cap - 1;
-  if (sqlite3_prepare_v2(koh_vfs_db, "select path, size from files", -1, &q, 0) != SQLITE_OK) unreadable();
-  while (sqlite3_step(q) == SQLITE_ROW) {
-    const char *p = (const char *)sqlite3_column_text(q, 0); E *e = slot(p);
-    if (!(e->p = strdup(p))) oom();
-    e->k = 1; e->size = sqlite3_column_int64(q, 1);
-    char d[PATH_MAX]; snprintf(d, sizeof d, "%s", p);
-    for (char *s = strrchr(d, '/'); s; s = strrchr(d, '/')) {
-      *s = 0; E *x = slot(d);
-      if (x->p) break;
-      if (!(x->p = strdup(d))) oom();
-      x->k = 2;
-    }
-  }
-  sqlite3_finalize(q);
-}
-/* 0 none, 1 file, 2 dir */
-static int kind(const char *key, long long *size) {
-  if (!key[0]) return 2;
-  E *e = slot(key);
-  if (!e->p) return 0;
-  if (size) *size = e->size;
-  return e->k;
-}
-int koh_vfs_has(const char *key) { return kind(key, 0) != 0; }
+void koh_vfs_index(void) { build_index(); }
 /* An open packed file is a copy in anonymous memory. A sandbox may refuse memfd_create (seccomp,
    vm.memfd_noexec), so an unlinked temporary file does the same job. */
 static void no_anon_fd(const char *dir) {
@@ -391,25 +333,17 @@ static void vd_free(VD *v) {
   free(v->names); free(v->dir); free(v);
 }
 static VD *mkvd(const char *key, int fd) {
-  VD *v = calloc(1, sizeof *v); int cap = 16, bad = 0; char last[NAME_MAX + 1] = "";
+  VD *v = calloc(1, sizeof *v); int cap = 16, bad = 0;
   if (!v || !(v->names = malloc(cap * sizeof(char *))) || !(v->dir = strdup(key))) { if (v) free(v->names); free(v); errno = ENOMEM; return 0; }
   v->magic = VD_MAGIC; v->fd = fd;
   if (vd_push(v, &cap, DT_DIR, ".", 1) || vd_push(v, &cap, DT_DIR, "..", 2)) { vd_free(v); errno = ENOMEM; return 0; }
-  char lo[PATH_MAX + 2] = "", hi[PATH_MAX + 2] = "\xff";
-  if (key[0]) { snprintf(lo, sizeof lo, "%s/", key); snprintf(hi, sizeof hi, "%s0", key); }
-  sqlite3_stmt *q; size_t pl = strlen(lo);
-  pthread_mutex_lock(&mu);
-  sqlite3_prepare_v2(koh_vfs_db, "select path from files where path>?1 and path<?2 order by path", -1, &q, 0);
-  sqlite3_bind_text(q, 1, lo, -1, SQLITE_TRANSIENT); sqlite3_bind_text(q, 2, hi, -1, SQLITE_TRANSIENT);
-  while (sqlite3_step(q) == SQLITE_ROW) {
-    const char *s = (const char *)sqlite3_column_text(q, 0) + pl, *e = strchr(s, '/');
-    size_t l = e ? (size_t)(e - s) : strlen(s);
-    if (l == 0 || l > NAME_MAX || (strlen(last) == l && !strncmp(last, s, l))) continue;
-    memcpy(last, s, l); last[l] = 0;
-    if (vd_push(v, &cap, e ? DT_DIR : DT_REG, last, l)) { bad = 1; break; }
+  /* The index links each directory's entries, so a listing needs no SQL or lock. */
+  for (long i = key[0] ? slot(key)->kid : root_kid; i >= 0; i = tab[i].sib) {
+    const char *s = strrchr(tab[i].p, '/'); s = s ? s + 1 : tab[i].p;
+    size_t l = strlen(s);
+    if (l > NAME_MAX) continue;
+    if (vd_push(v, &cap, tab[i].k == 2 ? DT_DIR : DT_REG, s, l)) { bad = 1; break; }
   }
-  sqlite3_finalize(q);
-  pthread_mutex_unlock(&mu);
   if (bad) { vd_free(v); errno = ENOMEM; return 0; }
   return v;
 }

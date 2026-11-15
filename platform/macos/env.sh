@@ -20,14 +20,15 @@ export MACOSX_DEPLOYMENT_TARGET=${KOH_MACOS_MIN:-12.2}
 M=${KOH_WORK:-$HOME/.cache/kohakutou/macos-$ARCH-$KOH_RUBY_SERIES}
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 unset RUBYOPT RUBYLIB
-# The x86-64 Ruby runs translated on arm64 and starts make and clang for gem extensions. Those find the toolchain
-# through libxcrun, which only full Xcode ships for both architectures; the command line tools' is arm64-only.
-if [ "$ARCH" = x86_64 ] && [ "$(uname -m)" = arm64 ] && ! DEVELOPER_DIR=${DEVELOPER_DIR:-$(xcode-select -p)} arch -x86_64 /usr/bin/xcrun --show-sdk-version >/dev/null 2>&1; then
-  [ -d /Applications/Xcode.app/Contents/Developer ] || { echo "x86_64 on arm64 needs full Xcode, as the command line tools' libxcrun is arm64-only" >&2; exit 1; }
-  export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-fi
 CLANG=clang
 SDK_VERSION=$(xcrun --show-sdk-version) && SDKROOT=$(xcrun --show-sdk-path) || { echo "xcrun can't find a macOS SDK" >&2; exit 1; }
+# The x86-64 Ruby runs translated on arm64 and starts make and clang for gem extensions. /usr/bin's are universal shims,
+# so a translated caller gets their x86-64 half, which loads libxcrun, and the command line tools' libxcrun is arm64-only
+# (macOS 27 on). The tools those shims lead to are arm64-only, so putting them first runs them natively from any caller.
+# SDKROOT, exported below, means clang never asks xcrun for the SDK.
+if [ "$ARCH" = x86_64 ] && [ "$(uname -m)" = arm64 ]; then
+  PATH=$(dirname "$(xcrun -f clang)"):$(dirname "$(xcrun -f make)"):$PATH
+fi
 export CLANG SDK_VERSION SDKROOT
 D=$M/deps
 export ARCH

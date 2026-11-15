@@ -13,6 +13,10 @@ on:
         description: 'Run one platform: linux, macos or windows. Empty runs them all.'
         required: false
         default: ''
+      arch:
+        description: 'Run one macOS or Windows architecture: arm64, x86_64 (macOS) or x64 (Windows). Empty runs both.'
+        required: false
+        default: ''
 
 jobs:
   build-and-roundtrip:
@@ -101,7 +105,8 @@ jobs:
   macos:
     if: ${{ !inputs.only || inputs.only == 'macos' }}
     name: macos-${{ matrix.arch }}-ruby-${{ matrix.ruby }}
-    runs-on: ${{ matrix.runner }}
+    # On Gitea, macos-15-intel is an arm64 VM, and x86_64 is cross-built and run under Rosetta: see platform/macos/env.sh.
+    runs-on: ${{ matrix.arch == 'arm64' && 'macos-latest' || 'macos-15-intel' }}
     timeout-minutes: 150
     permissions:
       contents: read
@@ -109,13 +114,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-latest
-            arch: arm64
-            ruby: '4.0'
-          - runner: macos-15-intel
-            arch: x86_64
-            ruby: '4.0'
+        arch: ${{ fromJSON(inputs.arch && format('["{0}"]', inputs.arch) || '["arm64", "x86_64"]') }}
+        ruby: ['4.0']
     env:
       KOH_RUBY_SERIES: ${{ matrix.ruby }}
       # Pass through the arch under Rosetta: match the runner's machine arch regardless of the shell.
@@ -173,7 +173,8 @@ jobs:
   windows:
     if: ${{ !inputs.only || inputs.only == 'windows' }}
     name: windows-${{ matrix.arch }}-ruby-${{ matrix.ruby }}
-    runs-on: windows-11-arm
+    # x64 runs on an x64 runner where there is one (GitHub), and otherwise under Prism on arm64 (Gitea).
+    runs-on: ${{ matrix.arch == 'x64' && startsWith(github.server_url, 'https://github.com') && 'windows-latest' || 'windows-11-arm' }}
     timeout-minutes: 150
     permissions:
       contents: read
@@ -182,8 +183,8 @@ jobs:
       fail-fast: false
       matrix:
         ruby: ['4.0', '3.4']
-        # x64 is cross-built with llvm-mingw (platform/windows/env.sh) and runs under Prism for the tests.
-        arch: [arm64, x64]
+        # x64 builds natively in MSYS2's CLANG64, which on an arm64 runner all runs under Prism. See platform/windows/env.sh.
+        arch: ${{ fromJSON(inputs.arch && format('["{0}"]', inputs.arch) || '["arm64", "x64"]') }}
     env:
       KOH_RUBY_SERIES: ${{ matrix.ruby }}
       KOH_ARCH: ${{ matrix.arch }}
@@ -197,9 +198,9 @@ jobs:
 
       - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
         with:
-          msystem: CLANGARM64
-          # Fixed too, as the gems' Makefiles hold MSYS2's include paths.
-          location: C:\koh-msys
+          msystem: ${{ matrix.arch == 'x64' && 'CLANG64' || 'CLANGARM64' }}
+          # Fixed too, as the gems' Makefiles hold MSYS2's include paths. One per arch, as a runner may run both at once.
+          location: ${{ matrix.arch == 'x64' && 'C:\koh-msys-x64' || 'C:\koh-msys' }}
           # update: true runs taskkill on everything that loads msys-2.0.dll. That includes the shell a runner was
           # started from over ssh (Git for Windows' sh), and every process the runner starts after that exits 0xC0000142.
           # Pin base MSYS2 to its last release; per-package versions/checksums remain mutable.
@@ -208,24 +209,11 @@ jobs:
           # Package versions are not pinned: MSYS2 is rolling, so release:true above is the floor.
           # Lock further with `name=version-release` after recording pacman -Q from a known-good run.
           # The Ruby layer key hashes the installed package list, so drift invalidates layers.
-          install: >-
-            make tar patch diffutils perl gzip curl unzip
-            mingw-w64-clang-aarch64-ca-certificates
-            mingw-w64-clang-aarch64-clang
-            mingw-w64-clang-aarch64-lld
-            mingw-w64-clang-aarch64-llvm
-            mingw-w64-clang-aarch64-openssl
-            mingw-w64-clang-aarch64-zlib
-            mingw-w64-clang-aarch64-xz
-            mingw-w64-clang-aarch64-libyaml
-            mingw-w64-clang-aarch64-sqlite3
-            mingw-w64-clang-aarch64-libffi
-            mingw-w64-clang-aarch64-gmp
-            mingw-w64-clang-aarch64-pkgconf
-            mingw-w64-clang-aarch64-libxml2
-            mingw-w64-clang-aarch64-libxslt
-            mingw-w64-clang-aarch64-postgresql
-            mingw-w64-clang-aarch64-ruby
+          install: make tar patch diffutils perl gzip curl unzip
+          # :p is the msystem's prefix, mingw-w64-clang-aarch64- or mingw-w64-clang-x86_64-.
+          pacboy: >-
+            ca-certificates:p clang:p lld:p llvm:p openssl:p zlib:p xz:p libyaml:p sqlite3:p libffi:p gmp:p
+            pkgconf:p libxml2:p libxslt:p postgresql:p ruby:p
 
       # Fetched when published, otherwise built. Only main publishes, as later runs trust these layers.
       - name: Get Ruby and gems

@@ -3,14 +3,19 @@
 # - x64: cross-built with llvm-mingw for x86_64-w64-mingw32, against MSYS2 CLANG64 libraries kept in their own prefix so
 #   their headers can't shadow llvm-mingw's CRT. Runs under Prism, which runs the gems' extconf and the tests. Both are
 #   pinned in x64-pins, and fetched by koh_fetch_x64.
+#   In an MSYS2 CLANG64 shell instead, x64 is native, with CLANG64's clang and libraries: on an x64 machine, or on arm64
+#   with the whole toolchain under Prism. That is how CI builds it.
 KOH_ARCH=${KOH_ARCH:-arm64}
 KOH_MU=$(cygpath -u "${KOH_WORK:-$HOME/koh}")
 KOH_PINS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/x64-pins
-case $KOH_ARCH in
-arm64)
+case $KOH_ARCH-$MSYSTEM in
+x64-CLANG64)
+  CC=clang; CXX=clang++; DEPS=$(cygpath -u "$MINGW_PREFIX"); CROSS=; PFARCH=x86_64; DLLTOOL_M=i386:x86-64; RBPFX=x64
+  KOH_PATH=/clang64/bin ;;
+arm64-*)
   CC=clang; CXX=clang++; DEPS=$(cygpath -u "$MINGW_PREFIX"); CROSS=; PFARCH=aarch64; DLLTOOL_M=arm64; RBPFX=aarch64
   KOH_PATH=/clangarm64/bin ;;
-x64)
+x64-*)
   LLVM_MINGW=$KOH_MU/$(awk '$1 == "llvm-mingw" { sub(/\.zip$/, "", $2); print $2 }' "$KOH_PINS")
   CC=x86_64-w64-mingw32-clang; CXX=x86_64-w64-mingw32-clang++; DEPS=$KOH_MU/x64deps/clang64; PFARCH=x86_64; DLLTOOL_M=i386:x86-64; RBPFX=x64
   # Ruby's rbconfig names the compiler without a path, so gem builds need it on PATH too.
@@ -25,7 +30,7 @@ KOH_DEPS_W=$(cygpath -m "$DEPS")
 
 # Fetches llvm-mingw and the CLANG64 packages listed in x64-pins, checking each against its sha256. Idempotent.
 koh_fetch_x64() {
-  [ "$KOH_ARCH" = x64 ] || return 0
+  [ "$KOH_ARCH" = x64 ] && [ -n "$CROSS" ] || return 0
   local dl=$KOH_MU/x64-downloads kind f sum tag u
   mkdir -p "$dl" "$KOH_MU/x64deps"
   while read -r kind f sum; do

@@ -1,5 +1,6 @@
 #!/bin/bash
 # Static Ruby for ./build.sh, in an MSYS2 CLANGARM64 shell, under $KOH_WORK (default ~/koh).
+# For KOH_ARCH see env.sh.
 # Needs: pacman -S --needed mingw-w64-clang-aarch64-{clang,lld,llvm,openssl,zlib,libyaml,sqlite3,libffi,gmp,pkgconf,libxml2,libxslt,ca-certificates} make tar patch diffutils curl
 #
 # These stop stock Ruby (found on 4.0.9) building like this with LLVM on arm64, patched below:
@@ -19,15 +20,20 @@
 # - On 3.4, configure misses getuid and friends, which win32.c defines, and forces tgamma off for all of mingw rather
 #   than just x64, though clang's math.h declares it. So ruby/missing.h redeclares them all as dllimport. clang warns,
 #   and mkmf checks flags with -Werror, so every flag check fails in every gem, dropping -O2 and any -I. Ruby 4.0 sets
-#   these in configure, so do the same.
+#   these in configure, so do the same. Configure also forces round and tgamma off for x64 on every series; UCRT has
+#   both, so those lines go too and the checks run.
 # - 3.4 builds win32ole into every binary, and the link has no OLE libraries. On 4.0 it's a bundled gem, so isn't linked,
 #   and only Sequel's ADO adapter uses it, so leave it out and have both ship the same extensions.
+# - On x64, configure forces __builtin_setjmp, and clang's restores too little: after a raise, rb_vm_exec's locals are
+#   garbage and miniruby crashes generating builtin_binary. MSYS2's own package asks for setjmp, so do the same.
 # make install then stops unpacking bundled gems. Ruby and stdlib are installed by then, and gem
 # runs from the source tree's bin/.
 KOH_RUBY_SERIES=${KOH_RUBY_SERIES:-4.0}; PINS=$(cd "$(dirname "$0")/.." && pwd)/ruby-versions
 V=$(awk -v s="$KOH_RUBY_SERIES" '$1 == s { print $2 }' "$PINS"); SHA=$(awk -v s="$KOH_RUBY_SERIES" '$1 == s { print $3 }' "$PINS")
 [ -n "$V" ] || { echo "KOH_RUBY_SERIES=$KOH_RUBY_SERIES isn't in platform/ruby-versions"; exit 1; }
-M=$(cygpath -u "${KOH_WORK:-$HOME/koh}"); mkdir -p $M; cd $M
+M=$(cygpath -u "${KOH_WORK:-$HOME/koh}"); mkdir -p $M
+. "$(dirname "$0")/env.sh"; export PATH=$KOH_PATH:$PATH
+cd $M
 unset GEM_HOME GEM_PATH RUBYOPT RUBYLIB
 # A runner may point these at a file only its own shell can see; this MSYS2 has its own /tmp and its own CA bundle.
 unset SSL_CERT_FILE CURL_CA_BUNDLE
@@ -39,13 +45,14 @@ fail() { tail -40 "$1"; echo "$2 failed"; exit 1; }
 STEP=start
 trap 'rc=$?; kill $HB 2>/dev/null; [ $rc -eq 0 ] || { echo "exit $rc during: $STEP"; L=$(ls -t $M/*.log 2>/dev/null | head -1); [ -z "$L" ] || tail -40 "$L"; }' EXIT
 while sleep 60; do echo "[$(date +%T)] still running, newest log: $(ls -t $M/*.log 2>/dev/null | head -1)"; done & HB=$!
-echo "building in $M"
+echo "building $KOH_ARCH in $M"
 [ -d ruby-$V ] || { curl -fsSL https://cache.ruby-lang.org/pub/ruby/$KOH_RUBY_SERIES/ruby-$V.tar.gz -o r.tgz; echo "$SHA  r.tgz" | sha256sum -c - || exit 1; tar xzf r.tgz --exclude='*/test/*'; }
 cd ruby-$V
 echo "configure"; STEP=configure
-[ "$KOH_RUBY_SERIES" != 3.4 ] || perl -ni -e 'print unless /^\s*ac_cv_func_tgamma=no$/' configure
+perl -ni -e 'print unless /^\s*ac_cv_func_(round|tgamma)=no$/' configure
+SETJMP=; [ "$KOH_ARCH" != x64 ] || SETJMP=--with-setjmp-type=setjmp
 ./configure --prefix=/. --with-destdir=$M/ruby --disable-shared --disable-install-doc --with-static-linked-ext --without-gmp \
-  --with-out-ext=gdbm,readline,dbm,fiddle,win32ole CC=clang CXX=clang++ \
+  --with-out-ext=gdbm,readline,dbm,fiddle,win32ole CC=$CC CXX=$CXX $SETJMP \
   ac_cv_func_clock_gettime=yes ac_cv_func_clock_getres=yes ac_cv_func_chown=yes \
   ac_cv_func_getuid=yes ac_cv_func_geteuid=yes ac_cv_func_getgid=yes ac_cv_func_getegid=yes > ../configure.log 2>&1 || fail ../configure.log configure
 perl -0pi -e 's/^(\$\(RUBY_EXP\):.*\n)(\t.*\n)+/$1\t\@echo | \$(CC) -xc -c - -o \$\@\n/m' GNUmakefile
@@ -56,9 +63,19 @@ if [ "$KOH_RUBY_SERIES" = 3.4 ]; then
 fi
 echo "make (first pass)"; STEP=make1
 make -j8 > ../make1.log 2>&1 || true
-N=aarch64-ucrt-ruby$(echo $KOH_RUBY_SERIES | tr -d .)0
-make $N.def >> ../make1.log 2>&1 || fail ../make1.log "make $N.def"
-llvm-dlltool -m arm64 -D ruby.exe -d $N.def -l lib$N.a
+N=$RBPFX-ucrt-ruby$(echo $KOH_RUBY_SERIES | tr -d .)0
+if ! make $N.def >> ../make1.log 2>&1; then
+  # A miniruby that crashes says nothing, so say how: the Windows exception code, and what make ran it with.
+  T=$(sed -n 's/^make: \*\*\* \[[^]]*: \([^]]*\)\] Segmentation fault.*/\1/p' ../make1.log | head -1)
+  if [ -n "$T" ] && [ -f miniruby.exe ]; then
+    C=$(make -n "$T" 2>/dev/null | sed -e ':a' -e '/\\$/N; s/\\\n//; ta' | grep -m1 'miniruby.exe')
+    echo "crashed making $T: $C"
+    pacman -S --noconfirm --needed "$MINGW_PACKAGE_PREFIX-gdb" >/dev/null 2>&1 || true
+    eval "gdb -batch -ex run -ex bt -ex 'info registers rip rsp' -ex 'x/6i \$pc' --args $C" 2>&1 | tail -60
+  fi
+  fail ../make1.log "make $N.def"
+fi
+llvm-dlltool -m $DLLTOOL_M -D ruby.exe -d $N.def -l lib$N.a
 echo "make (second pass)"; STEP=make2
 make -j8 > ../make2.log 2>&1 || fail ../make2.log make
 echo "make install"; STEP=install

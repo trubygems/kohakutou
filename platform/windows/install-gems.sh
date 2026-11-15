@@ -1,13 +1,14 @@
 #!/bin/bash
 # Installs the pact binaries' gems to $KOH_WORK/gems and their static library to $KOH_WORK/static-libs, and whichever of
-# them are already there it leaves. In an MSYS2 CLANGARM64 shell. Runs when building the gems layer, see
-# ../native-layers.sh, and from build.sh.
+# them are already there it leaves. In an MSYS2 CLANGARM64 shell, for KOH_ARCH (see env.sh). Runs when building the gems
+# layer, see ../native-layers.sh, and from build.sh.
 HERE=$(cd "$(dirname "$0")" && pwd -W); K=$(cd "$HERE/../.." && pwd -W)
 M=$(cygpath -m "${KOH_WORK:-$HOME/koh}")
 unset GEM_HOME GEM_PATH RUBYOPT RUBYLIB
 # A runner may point these at a file only its own shell can see; this MSYS2 has its own /tmp and its own CA bundle.
 unset SSL_CERT_FILE CURL_CA_BUNDLE
-export PATH=$(cygpath -u "$M")/ruby/bin:$PATH
+. "$(cygpath -u "$HERE")/env.sh"
+export PATH=$(cygpath -u "$M")/ruby/bin:$KOH_PATH:$PATH
 set -e
 RB=$M/ruby-$(ruby -e 'print RUBY_VERSION')
 gem() { ruby $RB/bin/gem "$@"; }
@@ -29,14 +30,14 @@ done
 [ -d $M/gems/gems/actionpack-8.1.4.1 ] || gem $GI actionpack -v 8.1.4.1
 [ -d $M/gems/gems/tzinfo-data-1.2026.6 ] || gem $GI tzinfo-data -v 1.2026.6
 [ -d $M/gems/gems/padrino-core-0.16.0.pre4 ] || gem $GI padrino-core -v 0.16.0.pre4
-# Install pg against MSYS2 PostgreSQL 18.
-[ -d $M/gems/gems/pg-1.7.0 ] || gem $GI pg -v 1.7.0 -- --with-pg-config=/clangarm64/bin/pg_config --with-pg-include=/clangarm64/include --with-pg-lib=/clangarm64/lib
-# As in ../linux/prepare.sh. No arm64 gem is published, but only its Ruby and an unused DLL are in it.
+# Install pg against MSYS2 PostgreSQL 18. pg_config finds its prefix from where it is, so x64's runs from its own.
+[ -d $M/gems/gems/pg-1.7.0 ] || gem $GI pg -v 1.7.0 -- --with-pg-config=$KOH_DEPS_W/bin/pg_config --with-pg-include=$KOH_DEPS_W/include --with-pg-lib=$KOH_DEPS_W/lib
+# As in ../linux/prepare.sh. Only the x64 gem is published, and only its Ruby is used, with the static library below.
 [ -d $M/gems/gems/ffi-1.17.4 ] || gem $GI ffi -v 1.17.4
 [ -d $M/gems/gems/pact-ffi-0.5.8.1-x64-mingw-ucrt ] || gem install --no-document --install-dir $M/gems --ignore-dependencies --platform x64-mingw-ucrt pact-ffi -v 0.5.8.1
 KOH_GEM="ruby $RB/bin/gem" sh $K/platform/hold-gems.sh $M/gems
 L=$M/static-libs; mkdir -p $L
 if [ ! -f $L/pact_ffi.lib ]; then
-  F=pact_ffi-windows-aarch64.lib.gz; U=https://github.com/pact-foundation/pact-reference/releases/download/libpact_ffi-v0.5.8/$F
+  F=pact_ffi-windows-$PFARCH.lib.gz; U=https://github.com/pact-foundation/pact-reference/releases/download/libpact_ffi-v0.5.8/$F
   ( cd $L && curl -fsSL -O $U && curl -fsSL -O $U.sha256 && sha256sum -c $F.sha256 && gunzip -c $F > pact_ffi.lib && rm $F $F.sha256 )
 fi

@@ -8,6 +8,7 @@ require_relative 'dltable'
 require_relative 'join'
 require_relative 'prebuilt'
 require_relative 'install'
+require_relative 'exts'
 
 module Kohakutou
   module CLI
@@ -21,11 +22,13 @@ module Kohakutou
         closure GEM_HOME ROOT...                          print the gems those roots need
         dltable OUT LIBDIR NM < koh.static                generate the dlopen table
         join RUNTIME DB OUT                               make a binary from a runtime and a database
+        exts --gems DIR --app DIR --work DIR --ruby-build DIR --os OS [--min] [--no-build]
+                                                          build an app's gem extensions for a static link
         --version
 
       The app is the current directory unless --app says otherwise, its gems go in .koh/gems inside it unless --gems
       does, and build names the binary after it unless --out does. An app lists its gems in a Gemfile.lock or koh.gems.
-      A koh.yml can set name, bin, ruby, exclude, trim and compress.
+      A koh.yml can set name, bin, ruby, exclude, without, trim and compress.
     TEXT
 
     def self.run(argv)
@@ -41,6 +44,7 @@ module Kohakutou
       when 'dltable'
         usage unless argv.size == 3
         DlTable.write(*argv, $stdin.read)
+      when 'exts' then exts(argv)
       when 'join'
         usage unless argv.size == 3
         Join.write(*argv)
@@ -55,6 +59,24 @@ module Kohakutou
       o = options(argv, 'pack [options]', packing: true)
       o[:out] or raise Error, 'needs --out'
       Packer.new(**o).pack
+    end
+
+    def self.exts(argv)
+      o = { build: true, min: false }
+      OptionParser.new do |p|
+        p.banner = 'usage: koh exts [options]'
+        p.on('--gems DIR', 'the gem home') { |v| o[:gem_home] = v }
+        p.on('--app DIR', 'the app, with its koh.gems') { |v| o[:app_dir] = v }
+        p.on('--work DIR', 'where to write extinit.c, static_exts.h, <name>.skip and <name>.exts.rsp') { |v| o[:work] = v }
+        p.on('--ruby-build DIR', 'the Ruby build tree, with ext/extinit.c and the stdlib extension archives') { |v| o[:ruby_build] = v }
+        p.on('--os OS', 'linux, macos or windows') { |v| o[:os] = v }
+        p.on('--name NAME', 'what to call the app\'s files, by default its directory\'s name') { |v| o[:name] = v }
+        p.on('--min', 'leave out rarely used stdlib extensions') { o[:min] = true }
+        p.on('--[no-]build', 'run make and ar, or only say what they would make') { |v| o[:build] = v }
+      end.parse!(argv)
+      missing = %i[gem_home app_dir work ruby_build os].reject { |k| o[k] }
+      raise Error, "exts needs #{missing.map { |k| "--#{k.to_s.tr('_', '-').sub('gem-home', 'gems').sub('app-dir', 'app')}" }.join(', ')}" unless missing.empty?
+      Exts.new(**o).run
     end
 
     def self.install(argv)

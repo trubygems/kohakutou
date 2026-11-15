@@ -6,12 +6,13 @@ K=$(cd "$(dirname "$0")/../.." && pwd)
 export PATH=$M/ruby/bin:$D/bin:$PATH PKG_CONFIG_LIBDIR=/nonexistent
 GI="gem install --no-document --install-dir $M/gems --platform ruby"
 set -e
+unset RUBYOPT RUBYLIB
 [ "$(ruby -e 'print RUBY_VERSION')" = "$V" ] || { echo "$M/ruby isn't Ruby $V, so run build-ruby.sh or use another KOH_WORK"; exit 1; }
 mkdir -p $D/bin
 # nokogiri's installer unpacks with xzcat, which macOS doesn't have, though its tar reads xz. Building xz instead
 # would put a liblzma where nokogiri's extconf finds and links it.
 printf '#!/bin/sh\nexec /usr/bin/tar -cf - "@$1"\n' > $D/bin/xzcat; chmod +x $D/bin/xzcat
-[ -d $M/gems/gems/sqlite3-2.10.2 ] || $GI sqlite3 -v 2.10.2 -- --enable-system-libraries --with-sqlite3-dir=$D
+[ -d $M/gems/gems/sqlite3-2.10.2 ] || CC="$CLANG -arch $ARCH ${SDKROOT:+-isysroot $SDKROOT}" $GI sqlite3 -v 2.10.2 -- --enable-system-libraries --with-sqlite3-dir=$D
 [ -d $M/gems/gems/pact_broker-client-1.78.0 ] || $GI pact_broker-client:1.78.0
 ls $M/gems/gems/nokogiri-*/ports/*/libxml2/*/lib/libxml2.a >/dev/null 2>&1 || $GI --force nokogiri -v 1.19.7 -- --disable-clean
 [ -d $M/gems/gems/pact_broker-2.122.0 ] || $GI puma:8.0.2 pact_broker:2.122.0

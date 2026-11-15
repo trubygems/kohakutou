@@ -24,10 +24,12 @@ module Kohakutou
 
     # How much of a Linux binary is the runtime.
     def self.runtime_size(binary)
+      total = File.size(binary)
+      return total if total < TRAILER
       File.open(binary, 'rb') do |f|
         f.seek(-TRAILER, IO::SEEK_END)
         size, magic = f.read(8).unpack1('Q<'), f.read(8)
-        magic == MAGIC ? File.size(binary) - TRAILER - size : File.size(binary)
+        magic == MAGIC && size <= total - TRAILER ? total - TRAILER - size : total
       end
     end
   end

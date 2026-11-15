@@ -39,7 +39,7 @@ collect() {
     {\"file\": \"$file\", \"ruby\": \"$version\", \"series\": \"$series\", \"os\": \"linux\", \"arch\": \"$arch\", \"key\": \"$key\", \"sha256\": \"$(sha256sum "$dir/$file" | cut -d' ' -f1)\", \"tool\": \"$tool\", \"tool_sha256\": \"$(sha256sum "$dir/$tool" | cut -d' ' -f1)\"}"
     done
   done < <(awk '!/^#/ && NF { print $1, $2 }' platform/ruby-versions)
-  for other in "$dir/macos.entries" "$dir/windows.entries"; do
+  for other in "$dir"/macos*.entries "$dir"/windows*.entries; do
     [ -f "$other" ] || continue
     while IFS= read -r line; do
       entries+=",

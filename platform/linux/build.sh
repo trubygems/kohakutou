@@ -24,6 +24,7 @@ PACK_OPTS=""
 [ "${KOH_DEBUG-0}" != 1 ] || PACK_OPTS="$PACK_OPTS --debug"
 export PATH=/opt/ruby/bin:$PATH
 sh /koh/platform/hold-gems.sh /gems
+. /koh/platform/shadow-exts.sh
 RB=/b/ruby-$(ruby -e 'print RUBY_VERSION'); cd $RB
 mkdir -p /w /tmp /out
 INC="-I$RB -I$RB/include -I$RB/.ext/include/$(ruby -e 'print RbConfig::CONFIG["arch"]') -I/w"
@@ -50,17 +51,21 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
   ALLA=$(find ext -name '*.a' | sort | tr '\n' ' ')
   for g in $(ruby /koh/exe/koh closure /gems $(cat $2/koh.gems)); do
     [ -d /gems/gems/$g/ext ] || continue
-    for conf in $(find /gems/gems/$g/ext -name extconf.rb | grep -vE '/ext/.*/(ports|tmp)/'); do
+    for conf in $(find /gems/gems/$g/ext -name extconf.rb | grep -vE '/ext/.*/(ports|tmp)/' | LC_ALL=C sort); do
       d=$(dirname $conf)
       # gem install left a Makefile configured with this gem's build options, so keep it.
       [ -f $d/Makefile ] || ( cd $d && ruby extconf.rb >/dev/null )
       T=$(sed -n 's/^TARGET = //p' $d/Makefile); P=$(sed -n 's#^target_prefix = /\{0,1\}##p' $d/Makefile)
+      # The VFS links libsqlite3; a gem vendoring its own would put a second copy, and second symbols, in the binary.
+      if [ "$T" = sqlite3_native ] && ! grep -q '^LIBS = .*-lsqlite3' $d/Makefile; then
+        echo "$g builds its own SQLite. Install it with -- --enable-system-libraries so it shares the runtime's."; exit 1
+      fi
       # Ruby's own parser is prism: its core is inside libruby, so the gem's copy can't be linked with it.
       if [ "$T" = prism ]; then echo "stdlib keeps: $g"; echo "$g" >> /w/$1.skip; continue; fi
       drop_stdlib_ext "${P:+$P/}$T"
       LIB=$(echo "${P:+$P/}$T" | tr / _)
       ( cd $d && make -j8 >/w/make.log 2>&1 ) || { tail -30 /w/make.log; echo "make failed: $d"; exit 1; }
-      ( cd $d && ar rcs /w/gem_$LIB.a $(sed -n 's/^OBJS = //p' Makefile) )
+      ( cd $d && rm -f /w/gem_$LIB.a && ar rcs /w/gem_$LIB.a $(sed -n 's/^OBJS = //p' Makefile) )
       EXTA="$EXTA /w/gem_$LIB.a"
       # Whatever the extension links against (nokogiri's libxml2.a and friends) joins the final link.
       for tok in $(sed -n 's/^LIBS = //p' $d/Makefile); do
@@ -74,7 +79,8 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
     done
   done
   # A static library's own dependencies aren't in the gem's Makefile, so an app lists them in koh.libs.
-  [ ! -f $2/koh.libs ] || GEMLIBS="$GEMLIBS $(eval echo "$(cat $2/koh.libs)")"
+  libs=$2/koh.libs.linux; [ -f $libs ] || libs=$2/koh.libs
+  [ ! -f $libs ] || GEMLIBS="$GEMLIBS $(eval echo "$(grep -v '^#' $libs)")"
   echo "gem libs:$GEMLIBS"
   printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void koh_register_static_exts(void){%s}\n' "$DECL" "$REG" > /w/static_exts.h
 
@@ -86,6 +92,7 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
     gcc -O2 $INC -Ienc -c /w/encinit_min.c -o /w/encinit_min.o
     ENCINIT=/w/encinit_min.o
   fi
+  shadow_exts "ruby /koh/exe/koh" /w $1 linux $2 /gems "$RB" $([ "$KOH_MIN" != 1 ] || echo --min)
   gcc -O2 $INC -c /w/extinit.c -o /w/extinit.o
   gcc -O2 $INC -c /koh/runtime/stub.c -o /w/stub.o
   DLOBJ=""; DLWRAP=""; DLLIBS=""
@@ -104,7 +111,9 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
     objcopy --keep-global-symbols=/w/$1.dltable.c.syms /w/$1.static.o
     DLLIBS="/w/$1.static.o -Wl,--gc-sections,--eh-frame-hdr"
   fi
-  gcc -static -O2 -Wl,--wrap=open,--wrap=openat,--wrap=close,--wrap=stat,--wrap=statx,--wrap=lstat,--wrap=fstatat,--wrap=access,--wrap=eaccess,--wrap=faccessat,--wrap=fopen,--wrap=realpath,--wrap=readlink,--wrap=chdir,--wrap=getcwd,--wrap=opendir,--wrap=fdopendir,--wrap=readdir,--wrap=closedir,--wrap=rewinddir,--wrap=dirfd,--wrap=telldir,--wrap=seekdir,--wrap=readdir_r,--wrap=mkdir,--wrap=mkdirat,--wrap=mkfifo,--wrap=rmdir,--wrap=unlink,--wrap=unlinkat,--wrap=rename,--wrap=renameat,--wrap=link,--wrap=linkat,--wrap=symlink,--wrap=symlinkat,--wrap=chmod,--wrap=fchmodat,--wrap=chown,--wrap=lchown,--wrap=fchownat,--wrap=truncate,--wrap=utimensat,--wrap=fchmod,--wrap=fchown,--wrap=futimens,--wrap=fchdir$DLWRAP -o /w/$1.runtime /w/extinit.o /w/stub.o /w/vfs.o $DLOBJ $ALLA \
+  # Every __wrap_ that runtime/vfs.c defines, so a new wrapper can't be left out of the link.
+  VFSWRAP=$(nm -g /w/vfs.o | sed -n 's/.* T __wrap_\(.*\)/--wrap=\1/p' | LC_ALL=C sort | paste -sd, -)
+  gcc -static -O2 -Wl,$VFSWRAP$DLWRAP -o /w/$1.runtime /w/extinit.o /w/stub.o /w/vfs.o $DLOBJ $ALLA \
     -Wl,--start-group $EXTA $GEMLIBS $DLLIBS -Wl,--end-group $ENCINIT enc/libenc.a enc/libtrans.a libruby-static.a \
     -lssl -lcrypto -lyaml -lz -lsqlite3 $EXTRA -lpthread -lm
   strip /w/$1.runtime

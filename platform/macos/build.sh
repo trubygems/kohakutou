@@ -17,7 +17,7 @@
 # KOH_RUNTIME_ONLY=1 links a section of zeros instead of a packed app, for lib/kohakutou/macho.rb to replace. See
 # build-runtime.sh.
 K=$(cd "$(dirname "$0")/../.." && pwd); A=${KOH_APPS:-$K/examples/pact_broker}; PACK="ruby $K/exe/koh"
-. "$K/platform/macos/env.sh"; D=$M/deps; RB=$M/ruby-$V
+. "$K/platform/macos/env.sh"; . "$K/platform/shadow-exts.sh"; D=$M/deps; RB=$M/ruby-$V
 PACK_OPTS="--skip-ext bundle,dylib"
 [ "${KOH_TRIM-1}" != 1 ] || PACK_OPTS="$PACK_OPTS --trim"
 [ "${KOH_Z-1}" != 1 ] || PACK_OPTS="$PACK_OPTS --compress"
@@ -56,16 +56,26 @@ check_target() {
   FOREIGN=$(otool -L $M/out/$1 | tail -n +2 | awk '{print $1}' | grep -E -v '^(/usr/lib/|/System/Library/)' || true; otool -L $M/out/$1 | grep lzma || true)
   [ -z "$FOREIGN" ] || { echo "$FOREIGN"; echo "$1 links libraries that aren't on every Mac"; exit 1; }
 }
+# Adds a library once. -lX becomes $KOH_LIBDIR/libX.a when that exists, so a dylib of the same name can't win.
+add_lib() {
+  t=$1
+  case "$t" in -l*) [ ! -f "$KOH_LIBDIR/lib${t#-l}.a" ] || t=$KOH_LIBDIR/lib${t#-l}.a ;; esac
+  case " $GEMLIBS " in *" $t "*) ;; *) GEMLIBS="$GEMLIBS $t" ;; esac
+}
 build_app() {
   name=$1; app=$A/$1; EXTA=""; REG=""; DECL=""; GEMLIBS=""; : > $W/$name.skip
   cp ext/extinit.c $W/extinit.c
   ALLA=$(find ext -name '*.a' | sort | tr '\n' ' ')
   for g in $($PACK closure $M/gems $(cat $app/koh.gems)); do
     [ -d $M/gems/gems/$g/ext ] || continue
-    for conf in $(find $M/gems/gems/$g/ext -name extconf.rb | grep -vE '/ext/.*/(ports|tmp)/'); do
+    for conf in $(find $M/gems/gems/$g/ext -name extconf.rb | grep -vE '/ext/.*/(ports|tmp)/' | LC_ALL=C sort); do
       d=$(dirname $conf)
       [ -f $d/Makefile ] || ( cd $d && ruby extconf.rb >/dev/null )
       T=$(sed -n 's/^TARGET = //p' $d/Makefile); P=$(sed -n 's#^target_prefix = /\{0,1\}##p' $d/Makefile)
+      # The VFS links libsqlite3; a gem vendoring its own would put a second copy, and second symbols, in the binary.
+      if [ "$T" = sqlite3_native ] && ! grep -q '^LIBS = .*-lsqlite3' $d/Makefile; then
+        echo "$g builds its own SQLite. Install it with -- --enable-system-libraries so it shares the runtime's."; exit 1
+      fi
       if [ "$T" = prism ]; then echo "stdlib keeps: $g"; echo "$g" >> $W/$name.skip; continue; fi
       drop_stdlib_ext "${P:+$P/}$T"
       LIB=$(echo "${P:+$P/}$T" | tr / _)
@@ -75,19 +85,20 @@ build_app() {
       for tok in $(sed -n 's/^LIBS = //p' $d/Makefile); do
         # nokogiri adds this whenever the SDK has it, though its libxml2 is built without lzma and never calls it.
         [ "$tok" != -llzma ] || continue
-        # pg elicits libpq; the app's koh.libs provides a complete static archive.
-        [ "$tok" != -lpq ] || continue
-        case "$tok" in *.a|-l*) case " $GEMLIBS " in *" $tok "*) ;; *) GEMLIBS="$GEMLIBS $tok" ;; esac ;; esac
+        case "$tok" in *.a|-l*) add_lib "$tok" ;; esac
       done
       F=$T.so; [ -n "$P" ] && F=$P/$T.so
       DECL="$DECL void Init_$T(void);"; REG="$REG ruby_init_ext(\"$F\", Init_$T);"
       echo "static ext: $F"
     done
   done
-  [ ! -f $app/koh.libs ] || GEMLIBS="$GEMLIBS $KOH_LIBDIR/libpq.a"
+  # A static library's own dependencies aren't in the gem's Makefile, so an app lists them in koh.libs, as on Linux.
+  libs=$app/koh.libs.macos; [ -f $libs ] || libs=$app/koh.libs
+  if [ -f $libs ]; then for tok in $(eval echo "$(grep -v '^#' $libs)"); do add_lib "$tok"; done; fi
 
   echo "gem libs:$GEMLIBS"
   printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void koh_register_static_exts(void){%s}\n' "$DECL" "$REG" > $W/static_exts.h
+  shadow_exts "$PACK" $W $name macos $app $M/gems "$RB"
   $CLANG -arch $ARCH -O2 $INC -c $W/extinit.c -o $W/extinit.o
   $CLANG -arch $ARCH -O2 $INC -c $K/runtime/stub.c -o $W/stub.o
   DLLIBS=""; : > $W/$name.link.log
@@ -121,6 +132,9 @@ build_app() {
   # A caller of name$SUFFIX goes past a VFS that only defines plain name, and nothing else would fail until a path was missed.
   MISSED=$(nm -u $M/out/$name | sed -n 's/^_\([^$]*\)\$.*/\1/p' | LC_ALL=C sort -u | comm -12 - $W/vfs.names)
   [ -z "$MISSED" ] || { echo "$name calls variants of these that runtime/vfs.c doesn't define:" $MISSED; exit 1; }
+  # These walk directories inside libSystem, through its own opendir, where /__koh__ doesn't exist.
+  WALKERS=$(nm -u $M/out/$name | sed -En 's/^_(glob|fts_open|nftw|ftw)(\$.*)?$/\1/p' | LC_ALL=C sort -u)
+  [ -z "$WALKERS" ] || { echo "$name calls libSystem directory walkers that can't see the VFS:" $WALKERS; exit 1; }
   strip -x $M/out/$name 2>/dev/null || true
   codesign --force -s - $M/out/$name
   ls -la $M/out/$name; otool -L $M/out/$name

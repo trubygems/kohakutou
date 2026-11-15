@@ -4,7 +4,6 @@ fi
 
 if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
   # Vendors a machine-independent static libpq, following the Traveling Ruby recipe.
-  # The result contains libpq and its helper archives in one libpq.a.
   VERSION=18.6
   URL=https://ftp.postgresql.org/pub/source/v$VERSION/postgresql-$VERSION.tar.bz2
   SHA256=555610c24d53e4316da5b7d3fc25c279d96856d5e0e23ee308c328c5fa881d9f
@@ -12,7 +11,7 @@ if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
   GEMSDIR=${GEMS:-${KOH_WORK:-${HOME}/.cache/kohakutou/macos-$(uname -m)-${KOH_RUBY_SERIES:-4.0}}/gems}
   mkdir -p "$KOH_LIBDIR"
   
-  if [ ! -f "$KOH_LIBDIR/libpq.a" ]; then
+  if [ ! -f "$KOH_LIBDIR/libpgport_shlib.a" ]; then
     PREFIX="$KOH_LIBDIR/pg"
     WORK="$(mktemp -d)"
     ARCHIVE="$WORK/postgresql-$VERSION.tar.bz2"
@@ -40,23 +39,21 @@ if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
     make -C src/bin/pg_config install-strip
   
     mkdir -p "$KOH_LIBDIR"
-    rm -f "$KOH_LIBDIR"/libpq.*
-    LIBPQ_TMP="$WORK/libpq-tmp"
-    mkdir "$LIBPQ_TMP"
-    (
-      cd "$LIBPQ_TMP"
-      ar -x "$WORK/postgresql-$VERSION/src/interfaces/libpq/libpq.a"
-      ar -x "$WORK/postgresql-$VERSION/src/common/libpgcommon_shlib.a"
-      ar -x "$WORK/postgresql-$VERSION/src/port/libpgport_shlib.a"
-      ar -qs "$KOH_LIBDIR/libpq.a" ./*.o
-      strip -x "$KOH_LIBDIR/libpq.a"
-    )
+    rm -f "$KOH_LIBDIR"/libpq.* "$KOH_LIBDIR"/libpgcommon_shlib.a "$KOH_LIBDIR"/libpgport_shlib.a
+    # Kept apart, as on Linux: koh.libs names the two helpers and the build finds each here.
+    for a in src/interfaces/libpq/libpq.a src/common/libpgcommon_shlib.a src/port/libpgport_shlib.a; do
+      cp "$WORK/postgresql-$VERSION/$a" "$KOH_LIBDIR/"
+      strip -x "$KOH_LIBDIR/${a##*/}" && ranlib "$KOH_LIBDIR/${a##*/}"
+    done
     cd "$KOH_LIBDIR"
     rm -rf "$WORK"
   fi
   
   export PATH="$KOH_LIBDIR/pg/bin:$PATH"
+  # A static libpq doesn't link alone, so the gem's check for it needs the two helpers. --with-ldflags replaces
+  # Ruby's own, so those go first.
   gem install --no-document --install-dir "$GEMSDIR" --platform ruby pg -v 1.7.0 -- \
+    --with-ldflags="$(ruby -e 'print RbConfig::CONFIG["LDFLAGS"]') $KOH_LIBDIR/libpgcommon_shlib.a $KOH_LIBDIR/libpgport_shlib.a" \
     --with-pg-config="$KOH_LIBDIR/pg/bin/pg_config" \
     --with-pg-include="$KOH_LIBDIR/pg/include" \
     --with-pg-lib="$KOH_LIBDIR"

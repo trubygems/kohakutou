@@ -5,8 +5,11 @@ set -u
 K=$(cd "$(dirname "$0")/.." && pwd)
 : "${KOH_WORK:=$HOME/koh}"
 M=$(cygpath -u "$KOH_WORK")
+. "$K/platform/windows/env.sh"
 OUT=$(cygpath -u "$M/out")
-export KOH_WORK="$KOH_WORK" KOH_LIBDIR="$M/static-libs" TMPDIR="$OUT" PATH="$M/ruby/bin:/clangarm64/bin:/usr/bin:${PATH:-}"
+export KOH_WORK="$KOH_WORK" KOH_LIBDIR="$M/static-libs" TMPDIR="$OUT" PATH="$M/ruby/bin:$KOH_PATH:/usr/bin:${PATH:-}"
+# A runner can have its own Ruby's GEM_PATH set, and the vfs test checks the binary doesn't pass one on.
+unset GEM_PATH GEM_HOME
 ONLY="$*"; PASS=0; FAIL=0; SKIP=0; STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$OUT"
@@ -23,6 +26,8 @@ for d in "$STAGE"/*/; do
   name=$(basename "$d"); d=${d%/}; log="$OUT/$name.build.log"
   if [ "$name" = pg ]; then
     if [ -n "$(command -v pg_ctl 2>/dev/null || true)" ]; then
+      # GitHub's image sets these for its own Postgres; this cluster's superuser is whoever ran initdb.
+      unset PGUSER PGPASSWORD PGDATABASE PGHOST PGPORT PGDATA
       PGDATA="${KOH_WORK}/test-pgdata"
       PGDATAU="$(cygpath -u "$PGDATA")"
       if [ ! -f "$PGDATAU/PG_VERSION" ]; then
@@ -34,12 +39,16 @@ for d in "$STAGE"/*/; do
         pg_ctl -D "$PGDATAU" -l "$PGDATAU/postgres.log" -o "-p 5432 -i" start >/dev/null 2>&1 || true
         for _ in $(seq 1 30); do pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 && break; sleep 1; done
       fi
+      # The test only sees a refused connection, so say here why the server isn't up.
+      pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 || { echo "postgres isn't ready:"; tail -20 "$PGDATAU/postgres.log" 2>&1; }
       psql -d postgres -c "CREATE USER postgres WITH PASSWORD 'example' SUPERUSER LOGIN;" >/dev/null 2>&1 || true
-      psql -d postgres -c "ALTER USER postgres WITH SUPERUSER PASSWORD 'example';" >/dev/null 2>&1 || true
+      psql -d postgres -c "ALTER USER postgres WITH SUPERUSER PASSWORD 'example';" >/dev/null || echo "couldn't set the postgres user's password"
+    else
+      echo "no pg_ctl on PATH, so no postgres for the pg test"
     fi
   fi
   wanted "$name" || continue
-  if [ "$name" != pg ] && { [ -f "$d/koh.service" ] || [ -f "$d/koh.libs" ]; }; then
+  if [ "$name" != pg ] && { [ -f "$d/koh.service" ] || { [ -f "$d/koh.libs" ] && [ ! -f "$d/koh.libs.windows" ]; }; }; then
     SKIP=$((SKIP+1)); row "$name" skip "needs a service or library not linked on Windows"; continue
   fi
   # App gems are installed by build/install-gems.sh; koh.install is Linux-oriented and not reproducible here.
@@ -89,6 +98,20 @@ for d in "$STAGE"/*/; do
     fi
   fi
 done
+
+# KOH_CACHE: the vfs app again, extracting into a cache and then reading from it, with the times of each.
+if wanted vfs && [ -f "$OUT/vfs.exe" ]; then
+  c="$OUT/koh-cache"; rm -rf "$c"; ok=1; times=""
+  for run in fill hit; do
+    s=$(date +%s%N); KOH_CACHE="$(cygpath -w "$c")" "$OUT/vfs.exe" >"$OUT/vfs-cache-$run.log" 2>&1 || ok=0
+    times="$times $run $((($(date +%s%N) - s) / 1000000)) ms"
+    diff -q --strip-trailing-cr "$K/test/apps/vfs/koh.expect" "$OUT/vfs-cache-$run.log" >/dev/null || ok=0
+  done
+  # One directory for the db, holding the app as packed.
+  [ "$(find "$c" -mindepth 1 -maxdepth 1 -name 'koh-*' | wc -l)" = 1 ] && [ -f "$(find "$c" -path '*/app/main.rb' | head -1)" ] || ok=0
+  if [ "$ok" = 1 ]; then PASS=$((PASS+1)); row vfs-cache ok "$times"
+  else FAIL=$((FAIL+1)); row vfs-cache FAIL "$times"; tail -n 5 "$OUT"/vfs-cache-*.log; find "$c" -maxdepth 3 | head; fi
+fi
 
 echo "$PASS passed, $FAIL failed, $SKIP skipped"
 [ "$FAIL" = 0 ]

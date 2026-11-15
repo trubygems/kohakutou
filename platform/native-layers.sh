@@ -37,7 +37,7 @@ OWNER=${GITHUB_REPOSITORY_OWNER:-you54f}
 die() { echo "$*" >&2; exit 1; }
 
 if [ -n "${MSYSTEM:-}" ]; then
-  OS=windows; PLATFORM=windows-arm64; LAYERS="ruby gems runtime"; E=.exe
+  OS=windows; PLATFORM=windows-${KOH_ARCH:-arm64}; LAYERS="ruby gems runtime"; E=.exe
   export KOH_RUBY_SERIES=${KOH_RUBY_SERIES:-4.0}
   V=$(awk -v s="$KOH_RUBY_SERIES" '$1 == s { print $2 }' platform/ruby-versions)
   [ -n "$V" ] || die "KOH_RUBY_SERIES=$KOH_RUBY_SERIES isn't in platform/ruby-versions"
@@ -67,23 +67,22 @@ below() {
 inputs() {
   case "$OS-$1" in
     macos-deps)
-      uname -m; echo "$MACOSX_DEPLOYMENT_TARGET"; clang --version; $XCRUN --show-sdk-version; echo "$M"
+      echo "$ARCH"; echo "$MACOSX_DEPLOYMENT_TARGET"; clang --version; xcrun --show-sdk-version; echo "$M"
       files platform/macos/env.sh platform/macos/build-deps.sh platform/macos/dep-versions ;;
     macos-ruby)
       grep "^$S " platform/ruby-versions; files platform/macos/build-ruby.sh ;;
     windows-ruby)
-      # Locally the layer key captures whatever MSYS2 has installed: pacman's installed package list (base
-      # runtime plus the Clang/MinGW packages) plus the prefix and work path. That records state but does not
-      # pin or checksum it; CI installs these from a rolling repository (see the workflow install lists) until
-      # the MSYS2 packages are replaced by a checksummed toolchain (SPIKE.md: pin the Windows toolchain).
-      pacman -Q | grep -E '^(msys2-|mingw-w64-clang-aarch64-)'; echo "MINGW_PREFIX=$MINGW_PREFIX"; echo "$M"
-      grep "^$S " platform/ruby-versions; files platform/windows/build-ruby.sh ;;
+      # Whatever MSYS2 has installed (base runtime plus the Clang packages), the prefix and the work path. CI pins
+      # the packages to platform/windows/msys2-<arch>.lock first, when there is one: see platform/windows/msys2-lock.sh.
+      pacman -Q | grep -E '^(msys2-|mingw-w64-clang-(aarch64|x86_64)-)'; echo "MINGW_PREFIX=$MINGW_PREFIX"; echo "$M"
+      echo "${KOH_ARCH:-arm64}"; grep "^$S " platform/ruby-versions
+      files platform/windows/env.sh platform/windows/build-ruby.sh ;;
     *-gems)
       files $D/install-gems.sh platform/hold-gems.sh ;;
     macos-runtime)
-      files exe lib runtime platform/macos/build.sh platform/macos/build-runtime.sh platform/build-tool.sh ;;
+      files exe lib runtime platform/macos/build.sh platform/macos/build-runtime.sh platform/build-tool.sh platform/shadow-exts.sh ;;
     windows-runtime)
-      files exe lib runtime platform/windows/build.sh platform/windows/build-runtime.sh platform/windows/stub.c platform/windows/vfs.c platform/build-tool.sh ;;
+      files exe lib runtime platform/windows/build.sh platform/windows/build-runtime.sh platform/windows/stub.c platform/windows/vfs.c platform/windows/msvcshim.c platform/build-tool.sh platform/shadow-exts.sh ;;
   esac
 }
 

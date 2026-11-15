@@ -4,6 +4,7 @@
 require 'fileutils'
 require 'tmpdir'
 require_relative '../lib/kohakutou/app'
+require_relative '../lib/kohakutou/prebuilt'
 
 App = Kohakutou::App
 Lockfile = Kohakutou::Lockfile
@@ -154,6 +155,57 @@ app('koh.yml' => "a: [\n") { |dir| refuses('a config that is not YAML', 'koh.yml
 app('koh.yml' => "ruby: '< 1'\n") { |dir| refuses('another Ruby', 'asks for Ruby < 1') { App.new(dir) } }
 app('koh.yml' => "ruby: 'nonsense'\n") { |dir| refuses('a Ruby that is no requirement', 'koh.yml') { App.new(dir) } }
 app('koh.yml' => "ruby: '>= 3.4'\n") { |dir| check 'this Ruby', App.new(dir).name == File.basename(dir) }
+
+# Groups come from the Gemfile; development and test are left out unless koh.yml says otherwise.
+GEMFILE = "source 'https://gems.example/'\ngem 'web'\ngroup :development, :test do\n  gem 'dev'\nend\n"
+app('Gemfile.lock' => LOCK, 'Gemfile' => GEMFILE) do |dir|
+  check 'a development group is left out', App.new(dir).wanted == [['shared', '= 3.0'], ['web', '= 5.0']]
+end
+app('Gemfile.lock' => LOCK, 'Gemfile' => GEMFILE, 'koh.yml' => "without: []\n") do |dir|
+  check 'without: [] keeps every group', App.new(dir).wanted.map(&:first) == %w[dev dev-only shared web]
+end
+
+# CHECKSUMS are checked against a cached .gem.
+app('Gemfile.lock' => LOCK.sub("BUNDLED WITH", "CHECKSUMS\n  web (5.0) sha256=#{'0' * 64}\n\nBUNDLED WITH")) do |dir|
+  a = App.new(dir)
+  %w[dev-1.0 dev-only-2.0 shared-3.0 web-5.0].each { |full| spec(dir, full) }
+  FileUtils.mkdir_p("#{dir}/cache"); File.write("#{dir}/cache/web-5.0.gem", 'tampered')
+  refuses('a gem that differs from its checksum', 'web-5.0') { a.gem_names(dir) }
+  File.delete("#{dir}/cache/web-5.0.gem")
+  check 'a gem with no cached .gem passes', a.gem_names(dir).size == 4
+end
+
+# Without a lock, a dependency takes the newest version its requirements allow.
+def dspec(home, name, version, deps = {})
+  FileUtils.mkdir_p("#{home}/specifications")
+  File.write("#{home}/specifications/#{name}-#{version}.gemspec", <<~RUBY)
+    Gem::Specification.new { |s| s.name = #{name.dump}; s.version = #{version.dump}; s.summary = 'x'; s.authors = ['x']; #{deps.map { |n, r| "s.add_dependency #{n.dump}, #{r.dump}" }.join('; ')} }
+  RUBY
+end
+Dir.mktmpdir do |home|
+  dspec(home, 'web', '1.0', 'rack' => '~> 2.0')
+  dspec(home, 'rack', '2.2'); dspec(home, 'rack', '3.1', 'extra' => '>= 0'); dspec(home, 'extra', '1.0')
+  check 'a requirement picks an older version', Kohakutou::Closure.of(home, %w[web]) == %w[rack-2.2 web-1.0]
+  dspec(home, 'other', '1.0', 'rack' => '>= 3')
+  refuses('requirements nothing installed meets', 'no installed rack satisfies') { Kohakutou::Closure.of(home, %w[web other]) }
+end
+
+# A gem installed for several platforms resolves to this one's.
+here = Gem::Platform.local.to_s
+Dir.mktmpdir do |home|
+  FileUtils.mkdir_p("#{home}/specifications")
+  ["aaa-other", here].each { |pl| File.write("#{home}/specifications/native-1.0-#{pl}.gemspec", '') }
+  lock = Lockfile.allocate
+  lock.instance_variable_set(:@gems, [Lockfile::Locked.new('native', '1.0')]); lock.instance_variable_set(:@checksums, {})
+  check "an installed variant for #{here} wins", lock.full_names(home) == ["native-1.0-#{here}"]
+end
+check 'a lock variant for this platform wins', Lockfile.pick(['aaa-other', 'ruby', here]) { |p| p } == here
+check 'the plain gem comes next', Lockfile.pick(%w[aaa-other ruby]) { |p| p } == 'ruby'
+
+# Libraries to link, for any OS, keep an app off a prebuilt runtime.
+app('koh.libs.windows' => "-lpq\n") do |dir|
+  check 'a per-OS koh.libs needs linking', Kohakutou::Prebuilt.blockers(dir, App.new(dir)) == ['the app has a koh.libs.windows, which needs linking']
+end
 
 abort "#{$failed} failed" if $failed > 0
 puts 'app checks passed'

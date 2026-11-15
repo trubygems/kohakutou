@@ -29,10 +29,11 @@ on_hello cext cext-prebuilt
 
 # The database writer against real SQLite, and the Mach-O rewriter, which no macOS is needed to check. run.sh reports them.
 if [ -z "${ONLY:-}" ]; then
-  mkdir -p /koh/test; cp /test/database_test.rb /test/macho_test.rb /test/pe_test.rb /test/app_test.rb /koh/test/
+  mkdir -p /koh/test; cp /test/database_test.rb /test/macho_test.rb /test/pe_test.rb /test/app_test.rb /test/exts_test.rb /koh/test/
   ruby /koh/test/database_test.rb > /out/database.log 2>&1 && : > /out/database.passed
   ruby /koh/test/macho_test.rb > /out/macho.log 2>&1 && : > /out/macho.passed
   ruby /koh/test/pe_test.rb > /out/pe.log 2>&1 && : > /out/pe.passed
   ruby /koh/test/app_test.rb > /out/app.log 2>&1 && : > /out/app.passed
+  ruby /koh/test/exts_test.rb > /out/exts.log 2>&1 && : > /out/exts.passed
 fi
 true

@@ -8,20 +8,32 @@ on:
 
 jobs:
   macos:
-    runs-on: macos-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    env:
+      ARCH: ${{ matrix.arch }}
+      KOH_ARCH: ${{ matrix.arch }}
+      KOH_WORK: /Users/Shared/koh-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # The same paths as kohakutou.yml's macOS job, as a layer's key includes them.
       - name: Collect the macOS runtimes
-        run: bash platform/macos/release-runtime.sh dist /Users/Shared/koh
+        run: bash platform/macos/release-runtime.sh dist "$KOH_WORK"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: kohakutou-runtimes-macos
+          name: kohakutou-runtimes-macos-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
 
@@ -30,48 +42,41 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # x64 runs in MSYS2's CLANG64 under Prism, as in kohakutou.yml.
+        arch: [arm64, x64]
+    env:
+      KOH_ARCH: ${{ matrix.arch }}
     defaults:
       run:
         shell: msys2 {0}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-  
-      # As kohakutou.yml's Windows job, as a layer's key includes the location and the packages.
+
+      # Exactly as kohakutou.yml's Windows job: a layer's key includes the location and the installed packages.
       - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
         with:
-          msystem: CLANGARM64
-          location: C:\koh-msys
-          # Pin base MSYS2 to its last release; per-package versions/checksums remain mutable.
+          msystem: ${{ matrix.arch == 'x64' && 'CLANG64' || 'CLANGARM64' }}
+          location: ${{ matrix.arch == 'x64' && 'C:\koh-msys-x64' || 'C:\koh-msys' }}
           release: true
           update: false
-          # Package versions are not pinned: MSYS2 is rolling, so release:true above is the floor.
-          # Lock further with `name=version-release` after recording pacman -Q from a known-good run.
-          # The Ruby layer key hashes the installed package list, so drift invalidates layers.
-          install: >-
-            make tar patch diffutils perl gzip curl
-            mingw-w64-clang-aarch64-ca-certificates
-            mingw-w64-clang-aarch64-clang
-            mingw-w64-clang-aarch64-lld
-            mingw-w64-clang-aarch64-llvm
-            mingw-w64-clang-aarch64-openssl
-            mingw-w64-clang-aarch64-zlib
-            mingw-w64-clang-aarch64-xz
-            mingw-w64-clang-aarch64-libyaml
-            mingw-w64-clang-aarch64-sqlite3
-            mingw-w64-clang-aarch64-libffi
-            mingw-w64-clang-aarch64-gmp
-            mingw-w64-clang-aarch64-pkgconf
-            mingw-w64-clang-aarch64-libxml2
-            mingw-w64-clang-aarch64-libxslt
-            mingw-w64-clang-aarch64-postgresql
+          install: make tar patch diffutils perl gzip curl unzip
+          pacboy: >-
+            ca-certificates:p clang:p lld:p llvm:p openssl:p zlib:p xz:p libyaml:p sqlite3:p libffi:p gmp:p
+            pkgconf:p libxml2:p libxslt:p postgresql:p ruby:p
+
+      - name: Pin MSYS2's packages
+        run: bash platform/windows/msys2-lock.sh apply
 
       # The same paths as kohakutou.yml's Windows job, as a layer's key includes them.
       - name: Collect the Windows runtimes
-        run: bash platform/windows/release-runtime.sh dist C:/koh
+        run: bash platform/windows/release-runtime.sh dist C:/koh${{ matrix.arch == 'x64' && '-x64' || '' }}
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: kohakutou-runtimes-windows
+          name: kohakutou-runtimes-windows-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
 
@@ -86,13 +91,15 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: kohakutou-runtimes-macos
+          pattern: kohakutou-runtimes-macos-*
           path: dist
+          merge-multiple: true
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: kohakutou-runtimes-windows
+          pattern: kohakutou-runtimes-windows-*
           path: dist
+          merge-multiple: true
 
       - name: Collect the runtimes
         run: bash platform/linux/release-runtime.sh collect dist

@@ -31,9 +31,18 @@ static void use_db(unsigned char *m,unsigned long long n,time_t mtime){
   sqlite3 *db; unsigned long expected, got;
   if(n < 72) die("no code db");
   expected = (unsigned long)m[68] << 24 | (unsigned long)m[69] << 16 | (unsigned long)m[70] << 8 | (unsigned long)m[71];
-  got = crc32(0, m, 68);
-  got = crc32(got, m + 72, n - 72);
-  if (got != expected) die("the packed database is damaged: its checksum doesn't match");
+  /* The code signature on Apple silicon covers the section, but only from when it was signed: a database damaged
+     before that is signed as it is, so the CRC runs there too. It touches every page at start, and KOH_VERIFY=0
+     skips it where the signature is checked anyway. */
+#if defined(__APPLE__) && defined(__arm64__)
+  const char *verify = getenv("KOH_VERIFY");
+  if (!(verify && !strcmp(verify, "0")))
+#endif
+  {
+    got = crc32(0, m, 68);
+    got = crc32(got, m + 72, n - 72);
+    if (got != expected) die("the packed database is damaged: its checksum doesn't match");
+  }
   if(sqlite3_open_v2(":memory:",&db,SQLITE_OPEN_READWRITE,0)) die("sqlite open");
   if(sqlite3_deserialize(db,"main",m,n,n,SQLITE_DESERIALIZE_READONLY)) die("deserialize");
   koh_vfs_mtime=mtime; koh_vfs_db=db; koh_vfs_index();
@@ -61,7 +70,7 @@ static int open_self(const char *argv0){
 static void open_db(const char *argv0){
   int fd=open_self(argv0); struct stat st; if(fd<0||fstat(fd,&st)) die("cannot open its own executable");
   if(st.st_size<16) die("no code db appended");
-  unsigned char *m=mmap(0,st.st_size,PROT_READ|PROT_WRITE,MAP_PRIVATE,fd,0); if(m==MAP_FAILED) die("cannot map its own executable");
+  unsigned char *m=mmap(0,st.st_size,PROT_READ,MAP_PRIVATE,fd,0); if(m==MAP_FAILED) die("cannot map its own executable");
   close(fd);
   if(memcmp(m+st.st_size-8,"KOHAKUDB",8)) die("no code db appended");
   unsigned long long n; memcpy(&n,m+st.st_size-16,8);
@@ -90,6 +99,7 @@ int main(int argc,char **argv){
   koh_register_static_exts();
   int ruby=as_ruby();
   char **o=calloc(argc+7,sizeof(char*)); int c=0;
+  if(!o) die("out of memory");
   o[c++]=argv[0]; o[c++]="--disable=gems"; o[c++]="--disable=rubyopt";
   o[c++]="-r"; o[c++]="/__koh__/__boot.rb";
   if(!ruby) o[c++]="/__koh__/app/main.rb";

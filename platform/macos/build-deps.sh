@@ -8,7 +8,8 @@ set -e
 K=$(cd "$(dirname "$0")/../.." && pwd); . "$K/platform/macos/env.sh"
 D=$M/deps; S=$M/deps-src; PINS=$K/platform/macos/dep-versions
 # Replaced rather than installed over, so nothing survives from an older pin or another target.
-WANT="target $MACOSX_DEPLOYMENT_TARGET
+WANT="architecture $ARCH
+target $MACOSX_DEPLOYMENT_TARGET
 $(cat "$PINS")"
 if [ "$(cat "$D/.pins" 2>/dev/null)" = "$WANT" ]; then echo "dependencies are up to date in $D"; exit 0; fi
 rm -rf "$D" "$S"; mkdir -p "$D" "$S"

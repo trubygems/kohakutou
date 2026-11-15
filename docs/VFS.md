@@ -31,6 +31,14 @@ On Windows the same surface is covered through kernel32 imports (`CreateFileW`, 
   in the real filesystem gives way to the packed one, because lookups check the pack first.
   The surrounding, packed or not, resolves normally.
 
+## Windows extraction cache
+
+Each open of a packed file on Windows writes it to a temp file that goes when it closes. `KOH_CACHE=<dir>` writes
+each file once instead, into `<dir>\koh-<crc>-<size>\`, named by the checksum and size the packer stored, so a
+new pack never reads an old one's files. A file is written under a temp name and renamed into place, so another
+process reading the cache sees all of it or none. It's opt in, as it leaves the packed code on disk; delete the
+directory to clear it. `test/windows.sh` runs the vfs app through it twice and prints both times.
+
 ## Intentionally not covered
 
 - `mmap` on virtual files is not intercepted separately. Ruby reaches a packed file as a
@@ -47,6 +55,12 @@ On Windows the same surface is covered through kernel32 imports (`CreateFileW`, 
 
 ## What is still missing
 
-- Fuzzing the VFS against real file behaviour on each platform (listed under the todo in
-  `docs/SPIKE.md`).
-- macOS x86-64 has never been exercised on a native build.
+- Fuzzing proper. `test/apps/vfs` compares the pack with a real copy of its tree over a fixed seed's paths
+  (`KOH_VFS_SEED` picks another), but asks only what Ruby asks, not the system calls directly.
+- The POSIX table above predates the wraps added in the 2026-11-13 fixes: `execve`, `posix_spawn`,
+  `freopen`, `creat`, `statfs`, `pathconf` and `utimes` (refused or redirected like the rest).
+  On Windows they are `DeleteFileW`, `RemoveDirectoryW`, `SetFileAttributesW`, `MoveFileExW`/`MoveFileW`,
+  `CreateHardLinkW`, `CreateSymbolicLinkW`, `CopyFileW`/`CopyFile2` and `LoadLibraryW`/`ExW`.
+  Windows lookups ignore case and `FindFirstFileW` takes wildcards.
+- `scandir`/`glob` only reach the wrapped functions on musl. macOS gets them through its own `scandir`
+  wrapper plus a guard on the libSystem walkers.

@@ -1,0 +1,2 @@
+# Windows links libpq from MSYS2, which needs these too.
+-lpq -lpgport -lpgcommon -lpgcommon_shlib -lpgport_shlib -lintl -lwldap32 -lsecur32 -lcrypt32

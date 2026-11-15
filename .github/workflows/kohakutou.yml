@@ -13,6 +13,10 @@ on:
         description: 'Run one platform: linux, macos or windows. Empty runs them all.'
         required: false
         default: ''
+      arch:
+        description: 'Run one macOS or Windows architecture: arm64, x86_64 (macOS) or x64 (Windows). Empty runs both.'
+        required: false
+        default: ''
 
 jobs:
   build-and-roundtrip:
@@ -101,7 +105,8 @@ jobs:
   macos:
     if: ${{ !inputs.only || inputs.only == 'macos' }}
     name: macos-${{ matrix.arch }}-ruby-${{ matrix.ruby }}
-    runs-on: ${{ matrix.runner }}
+    # On Gitea, macos-15-intel is an arm64 VM, and x86_64 is cross-built and run under Rosetta: see platform/macos/env.sh.
+    runs-on: ${{ matrix.arch == 'arm64' && 'macos-latest' || 'macos-15-intel' }}
     timeout-minutes: 150
     permissions:
       contents: read
@@ -109,21 +114,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-latest
-            arch: arm64
-            ruby: '4.0'
-          - runner: macos-15-intel
-            arch: x86_64
-            ruby: '4.0'
+        arch: ${{ fromJSON(inputs.arch && format('["{0}"]', inputs.arch) || '["arm64", "x86_64"]') }}
+        ruby: ['4.0']
     env:
       KOH_RUBY_SERIES: ${{ matrix.ruby }}
       # Pass through the arch under Rosetta: match the runner's machine arch regardless of the shell.
       KOH_ARCH: ${{ matrix.arch }}
       # Fixed, as Ruby's prefix and the gems' Makefiles hold this path. Not in /tmp, which is a symlink.
-      KOH_WORK: /Users/Shared/koh-${{ matrix.ruby }}
+      KOH_WORK: /Users/Shared/koh-${{ matrix.arch }}-${{ matrix.ruby }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Clear stale macOS build for the target arch
+        run: rm -rf "$KOH_WORK/deps" "$KOH_WORK/ruby" "$KOH_WORK/ruby-"* "$KOH_WORK/gems" "$KOH_WORK/static-libs"
 
       # Fetched when published, otherwise built. Only main publishes, as later runs trust these layers.
       - name: Get Ruby, gems and the runtime
@@ -136,6 +139,16 @@ jobs:
 
       - name: Build the binaries
         run: sh platform/macos/build.sh
+
+      - name: Verify output architecture
+        run: |
+          expected="${{ matrix.arch }}"
+          for f in broker client pactffi; do
+            p="$KOH_WORK/out/$f"
+            actual="$(file -b "$p" | sed -n 's/Mach-O 64-bit executable \([A-Za-z0-9_-]*\).*/\1/p')"
+            echo "$f: $actual"
+            [ "$actual" = "$expected" ] || { echo "ERROR: $p is $actual, expected $expected" >&2; exit 1; }
+          done
 
       - name: Measure the binaries
         run: sh platform/sizes.sh macos-${{ matrix.arch }}-ruby-${{ matrix.ruby }} "$KOH_WORK/out"
@@ -159,8 +172,9 @@ jobs:
 
   windows:
     if: ${{ !inputs.only || inputs.only == 'windows' }}
-    name: windows-arm64-ruby-${{ matrix.ruby }}
-    runs-on: windows-11-arm
+    name: windows-${{ matrix.arch }}-ruby-${{ matrix.ruby }}
+    # x64 runs on an x64 runner where there is one (GitHub), and otherwise under Prism on arm64 (Gitea).
+    runs-on: ${{ matrix.arch == 'x64' && startsWith(github.server_url, 'https://github.com') && 'windows-latest' || 'windows-11-arm' }}
     timeout-minutes: 150
     permissions:
       contents: read
@@ -169,10 +183,13 @@ jobs:
       fail-fast: false
       matrix:
         ruby: ['4.0', '3.4']
+        # x64 builds natively in MSYS2's CLANG64, which on an arm64 runner all runs under Prism. See platform/windows/env.sh.
+        arch: ${{ fromJSON(inputs.arch && format('["{0}"]', inputs.arch) || '["arm64", "x64"]') }}
     env:
       KOH_RUBY_SERIES: ${{ matrix.ruby }}
+      KOH_ARCH: ${{ matrix.arch }}
       # Fixed, as the gems' Makefiles hold this path.
-      KOH_WORK: C:/koh-${{ matrix.ruby }}
+      KOH_WORK: C:/koh-${{ matrix.arch == 'x64' && 'x64-' || '' }}${{ matrix.ruby }}
     defaults:
       run:
         shell: msys2 {0}
@@ -181,34 +198,28 @@ jobs:
 
       - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
         with:
-          msystem: CLANGARM64
-          # Fixed too, as the gems' Makefiles hold MSYS2's include paths.
-          location: C:\koh-msys
+          msystem: ${{ matrix.arch == 'x64' && 'CLANG64' || 'CLANGARM64' }}
+          # Fixed too, as the gems' Makefiles hold MSYS2's include paths. One per arch, as a runner may run both at once.
+          location: ${{ matrix.arch == 'x64' && 'C:\koh-msys-x64' || 'C:\koh-msys' }}
           # update: true runs taskkill on everything that loads msys-2.0.dll. That includes the shell a runner was
           # started from over ssh (Git for Windows' sh), and every process the runner starts after that exits 0xC0000142.
           # Pin base MSYS2 to its last release; per-package versions/checksums remain mutable.
           release: true
           update: false
-          # Package versions are not pinned: MSYS2 is rolling, so release:true above is the floor.
-          # Lock further with `name=version-release` after recording pacman -Q from a known-good run.
-          # The Ruby layer key hashes the installed package list, so drift invalidates layers.
-          install: >-
-            make tar patch diffutils perl gzip curl
-            mingw-w64-clang-aarch64-ca-certificates
-            mingw-w64-clang-aarch64-clang
-            mingw-w64-clang-aarch64-lld
-            mingw-w64-clang-aarch64-llvm
-            mingw-w64-clang-aarch64-openssl
-            mingw-w64-clang-aarch64-zlib
-            mingw-w64-clang-aarch64-xz
-            mingw-w64-clang-aarch64-libyaml
-            mingw-w64-clang-aarch64-sqlite3
-            mingw-w64-clang-aarch64-libffi
-            mingw-w64-clang-aarch64-gmp
-            mingw-w64-clang-aarch64-pkgconf
-            mingw-w64-clang-aarch64-libxml2
-            mingw-w64-clang-aarch64-libxslt
-            mingw-w64-clang-aarch64-postgresql
+          # MSYS2 is rolling, so the next step pins these to platform/windows/msys2-<arch>.lock when there is one.
+          install: make tar patch diffutils perl gzip curl unzip
+          # :p is the msystem's prefix, mingw-w64-clang-aarch64- or mingw-w64-clang-x86_64-.
+          pacboy: >-
+            ca-certificates:p clang:p lld:p llvm:p openssl:p zlib:p xz:p libyaml:p sqlite3:p libffi:p gmp:p
+            pkgconf:p libxml2:p libxslt:p postgresql:p ruby:p
+
+      # The Ruby layer key hashes the installed packages, so without the lock MSYS2's drift invalidates layers.
+      # msys2-packages.log, in the logs artifact, is what to commit as the lock after a green run.
+      - name: Pin MSYS2's packages
+        run: |
+          bash platform/windows/msys2-lock.sh apply
+          mkdir -p "$(cygpath -u "$KOH_WORK")"
+          bash platform/windows/msys2-lock.sh record "$(cygpath -u "$KOH_WORK")/msys2-packages.log"
 
       # Fetched when published, otherwise built. Only main publishes, as later runs trust these layers.
       - name: Get Ruby and gems
@@ -222,7 +233,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: kohakutou-windows-arm64-ruby-${{ matrix.ruby }}-logs
+          name: kohakutou-windows-${{ matrix.arch }}-ruby-${{ matrix.ruby }}-logs
           path: ${{ env.KOH_WORK }}/*.log
           if-no-files-found: ignore
 
@@ -233,12 +244,13 @@ jobs:
           "$RUBY" test/pe_test.rb
           "$RUBY" test/app_test.rb
           "$RUBY" test/prune_test.rb
+          "$RUBY" test/exts_test.rb
 
       - name: Build the binaries
         run: bash platform/windows/build.sh
 
       - name: Measure the binaries
-        run: sh platform/sizes.sh windows-arm64-ruby-${{ matrix.ruby }} "$(cygpath -u "$KOH_WORK")/out"
+        run: sh platform/sizes.sh windows-${{ matrix.arch }}-ruby-${{ matrix.ruby }} "$(cygpath -u "$KOH_WORK")/out"
 
       - name: Examples and tests
         run: bash test/windows.sh
@@ -255,6 +267,6 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: kohakutou-pact-broker-windows-arm64-ruby-${{ matrix.ruby }}
+          name: kohakutou-pact-broker-windows-${{ matrix.arch }}-ruby-${{ matrix.ruby }}
           path: ${{ env.KOH_WORK }}/out/
           if-no-files-found: error

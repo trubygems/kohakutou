@@ -15,7 +15,7 @@ arch=${ARCH:-$(uname -m)}
 sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
 mkdir -p "$dir"
-: > "$dir/macos.entries"
+: > "$dir/macos-$arch.entries"
 while read -r series version; do
   export KOH_RUBY_SERIES=$series KOH_WORK=$work-$series
   bash platform/native-layers.sh fetch runtime
@@ -28,5 +28,5 @@ while read -r series version; do
   codesign -v --strict "$dir/$file"
   codesign -v --strict "$dir/$tool"
   echo "$file: $(du -h "$dir/$file" | cut -f1), key $key"
-  echo "    {\"file\": \"$file\", \"ruby\": \"$version\", \"series\": \"$series\", \"os\": \"macos\", \"arch\": \"$arch\", \"key\": \"$key\", \"sha256\": \"$(sum "$dir/$file")\", \"tool\": \"$tool\", \"tool_sha256\": \"$(sum "$dir/$tool")\"}" >> "$dir/macos.entries"
+  echo "    {\"file\": \"$file\", \"ruby\": \"$version\", \"series\": \"$series\", \"os\": \"macos\", \"arch\": \"$arch\", \"key\": \"$key\", \"sha256\": \"$(sum "$dir/$file")\", \"tool\": \"$tool\", \"tool_sha256\": \"$(sum "$dir/$tool")\"}" >> "$dir/macos-$arch.entries"
 done < <(awk '!/^#/ && NF { print $1, $2 }' platform/ruby-versions)

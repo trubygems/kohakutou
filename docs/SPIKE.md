@@ -490,7 +490,8 @@ The limits on these two platforms:
 - Rubygems cleans up after installing, so each link recompiles the gems' extensions with `make`. This is
   in the times above.
 - The tests' gems aren't in a layer, as they take about a minute and would need their own key.
-- The Windows `ruby` key moves whenever an MSYS2 package updates, until that toolchain is pinned (below).
+- The Windows `ruby` key moves whenever an MSYS2 package updates, unless `platform/windows/msys2-<arch>.lock`
+  pins them (`platform/windows/msys2-lock.sh`).
 - Publishing needs the `PACKAGES_TOKEN` repository secret, an access token of the repository's owner with
   read and write on packages. The job token can't do it: Gitea 28.2 gives it read access at most to a user's
   packages, so run 157 got 401 from both registries. Only a push to `main` is given the secret, and reading
@@ -556,8 +557,11 @@ the round trips and the tests, plus about 2 minutes of MSYS2 setup on Windows.
 - [x] A prebuilt runtime for Windows. `lib/kohakutou/pe.rb` adds the database as the last PE section with no linker,
       the stub finds it from its own headers, and every Windows binary is now made this way. Only arm64 so far.
 - [x] Measure `mmap` instead of copying each file on open. It wouldn't help, so it isn't done, see "Why opens still copy".
-- [ ] Pin the Windows toolchain as macOS is pinned: a checksummed `llvm-mingw` release, with dependencies
-      built from source instead of MSYS2's unpinned packages.
+- [x] Pin the Windows toolchain as macOS is pinned, with dependencies built from source instead of MSYS2's
+      unpinned packages. A checksummed `llvm-mingw` cross-build of x64 was tried and removed once x64 built natively
+      in CLANG64, so pinning now means the MSYS2 packages themselves or a native toolchain per architecture.
+      `msys2-lock.sh` does the first: exact versions from repo.msys2.org, though not checksummed beyond pacman's
+      own signatures. `platform/windows/msys2-<arch>.lock` holds them, from run 661.
 - [ ] Generate the VFS wrappers for each platform from one table of functions, so that one can't be
       covered on one platform and missed on another. Linux and macOS already share their code, but
       Windows keeps its own.

@@ -1,28 +1,22 @@
-# Windows x64 matrix notes
+# Windows x64
 
-## Goal
+Windows x86-64 builds natively in MSYS2's CLANG64, alongside arm64 in CLANGARM64. See `platform/windows/env.sh`.
 
-Add Windows x86-64 as a parallel target and make CI selectable as either:
+## CI
 
-- `windows`: arm64 plus x64 where available
-- `windows-x64`: x64 only
-- `windows-arm64`: arm64 only
+- `kohakutou.yml`'s Windows job runs both arches; its `arch` input (`arm64` or `x64`) picks one.
+- On Gitea, x64 runs on the `windows-11-arm` runner with the whole CLANG64 toolchain under Prism. Where there is an
+  x64 runner (GitHub), it runs there.
+- Each arch has its own MSYS2 (`C:\koh-msys`, `C:\koh-msys-x64`) and work dirs (`C:/koh-<series>`,
+  `C:/koh-x64-<series>`), so a runner can build both at once and their layer keys and Makefiles don't collide.
 
-## Minimum changes
+## Release
 
-- Add a Windows x64 job distinct from the existing `windows` job.
-- Swap arm64-only MSYS2 packages and Ruby build paths for an x64 toolchain.
-- Use separate work dirs (`C:/koh-x64-<series>` or existing convention) so layer keys and Makefiles do not collide with arm64.
-- Keep layer names (`windows-x64`, `windows-arm64`) and release filenames (`windows-amd64`, `windows-arm64`) explicitly mapped.
-- Do not change the arm64 build path unless required by a common correction.
+- `release-runtime.yml` collects both arches, as `koh-runtime-<ruby>-windows-arm64.exe` and `-windows-x64.exe`, with
+  the same MSYS2 setup as `kohakutou.yml`, since the layer key includes the location and the installed packages.
+- Not yet run end to end: the first `rel-*` tag after main publishes an x64 layer will show it.
 
-## Blockers
+## Pinning
 
-- No x64 MSYS2/clang toolchain baseline yet.
-- pact-ffi's x64 archive differences need testing before any published target is advertised.
-- Release artifact names need migration without breaking arm64 consumers.
-- Native runtime and unseen checks must run on the new arch before release.
-
-## Initial scope
-
-Documentation plus workflow selection plumbing only.
+`platform/windows/msys2-x64.lock` (and `msys2-arm64.lock`) pin MSYS2's packages to a green run's. Each CI run records
+its packages as `msys2-packages.log` in its logs artifact; to move the toolchain, commit a green run's as the lock.

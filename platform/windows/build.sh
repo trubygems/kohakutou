@@ -54,7 +54,7 @@ build_app() {
   ALLA=$(find ext -name '*.a' | sort | tr '\n' ' ')
   for g in $($PACK closure $M/gems $(cat $app/koh.gems) | tr -d '\r'); do  # Ruby's puts writes CRLF here
     [ -d $M/gems/gems/$g/ext ] || continue
-    for conf in $(find $M/gems/gems/$g/ext -name extconf.rb | grep -vE '/ext/.*/(ports|tmp)/'); do
+    for conf in $(find $M/gems/gems/$g/ext -name extconf.rb | grep -vE '/ext/.*/(ports|tmp)/' | LC_ALL=C sort); do
       d=$(dirname $conf)
       if [ ! -f "$d/Makefile" ]; then echo "extconf $g $conf"; ( cd "$d" && ruby extconf.rb ) || { echo "extconf failed: $d"; exit 1; }; fi
       T=$(sed -n 's/^TARGET = //p' $d/Makefile); P=$(sed -n 's#^target_prefix = /\{0,1\}##p' $d/Makefile)

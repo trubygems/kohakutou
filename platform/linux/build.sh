@@ -51,7 +51,7 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
   ALLA=$(find ext -name '*.a' | sort | tr '\n' ' ')
   for g in $(ruby /koh/exe/koh closure /gems $(cat $2/koh.gems)); do
     [ -d /gems/gems/$g/ext ] || continue
-    for conf in $(find /gems/gems/$g/ext -name extconf.rb | grep -vE '/ext/.*/(ports|tmp)/'); do
+    for conf in $(find /gems/gems/$g/ext -name extconf.rb | grep -vE '/ext/.*/(ports|tmp)/' | LC_ALL=C sort); do
       d=$(dirname $conf)
       # gem install left a Makefile configured with this gem's build options, so keep it.
       [ -f $d/Makefile ] || ( cd $d && ruby extconf.rb >/dev/null )

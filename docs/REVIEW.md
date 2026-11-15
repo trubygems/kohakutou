@@ -19,6 +19,7 @@ From a full read of `rosetta` after every row went green. Fixed items have moved
 
 - The extension-linking loop exists three times in shell and reads mkmf Makefiles with `sed`. Stage C: `koh exts`
   (C1) does the same in Ruby, tested in `test/exts_test.rb`, but no build uses it until the C2 shadow run agrees.
+  C3, switching over, waits on that run.
 
 ### Tests, CI and release
 
@@ -36,8 +37,21 @@ From a full read of `rosetta` after every row went green. Fixed items have moved
 ## Spikes, in suggested order
 
 1. Flat archive instead of SQLite: sorted index plus page-aligned blobs, no libsqlite3, no global mutex.
-2. zstd with a shared dictionary instead of per-file deflate.
-3. Precompiled ISeqs in the archive (measured 140 to 63 ms on Rails, see SPIKE.md).
+   Assessed: since `runtime/vfs-index.h`, the only SQL after start is `select contents where path=?`, at 1.4 µs
+   warm against 188 µs for the whole open on macOS, so speed isn't the case for it. Size is: libsqlite3 is
+   1.35 MB of the 27.3 MB x86-64 Rails binary, saved only by apps that don't use the `sqlite3` gem themselves.
+   `database.rb` already writes the pages by hand, so the writer is small; the reader would hand out pointers into
+   the mapping, dropping the copy under the lock.
+2. zstd with a shared dictionary instead of per-file deflate. Assessed on the Rails database (3762 files, 20.2 MB
+   raw): deflate stores 5.59 MB; zstd -19 per file 5.30 MB; with a 110 KB trained dictionary 4.37 MB, 22% less;
+   one solid frame 3.23 MB, but that loses random access. zstd decodes at about 1 GB/s, so inflating the whole
+   database drops from 39 ms to about 19 ms. Worth it with spike 1, as both change the format; not alone, for about
+   1 MB and libzstd's decoder to link.
+3. Precompiled ISeqs in the archive (measured 140 to 63 ms on Rails, see SPIKE.md). Assessed: ISeq binaries carry
+   Ruby's version, word size and endianness, not the platform, and `load_from_binary` raises on a mismatch, so a
+   `load_iseq` hook in `__boot.rb` can fall back to compiling. The packer can only write them when its Ruby is the
+   runtime's exact build, which cross-packing isn't; compiling on first run into `KOH_CACHE` avoids that and
+   needs no format change. 7.3 MB more per Rails database if packed, so opt-in either way.
 4. Opt-in extraction cache keyed by archive hash, for real `dlopen`, `exec` and `mmap`, and Windows reads. Windows
    reads have it, as `KOH_CACHE` (see `docs/VFS.md`); `dlopen`, `exec` and `mmap` don't yet.
 5. Differential VFS fuzzing against a real directory, which would have caught the inode and device mismatches fixed

@@ -303,8 +303,9 @@ def agree(op)
   true
 end
 
+# A directory's size is the file system's own: NTFS gives a large one a size and a small one none.
 t('differential: exist? file? directory? zero? readable?') do
-  agree('predicates') { |p| [File.exist?(p), File.file?(p), File.directory?(p), File.zero?(p), File.readable?(p)] }
+  agree('predicates') { |p| [File.exist?(p), File.file?(p), File.directory?(p), File.directory?(p) ? nil : File.zero?(p), File.readable?(p)] }
 end
 t('differential: ftype and size') { agree('ftype') { |p| [File.ftype(p), File.directory?(p) ? nil : File.size(p)] } }
 t('differential: read') { agree('read') { |p| Digest::SHA256.hexdigest(File.binread(p)) } }

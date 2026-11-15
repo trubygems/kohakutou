@@ -227,6 +227,9 @@ WRAP(HANDLE, CreateFileW, (LPCWSTR p, DWORD acc, DWORD sh, LPSECURITY_ATTRIBUTES
   int k = kind(key, &sz);
   if ((acc & WRITES) || cr == CREATE_NEW || cr == CREATE_ALWAYS || cr == TRUNCATE_EXISTING) { SetLastError(ERROR_ACCESS_DENIED); return INVALID_HANDLE_VALUE; }
   if (!k) { SetLastError(ERROR_FILE_NOT_FOUND); return INVALID_HANDLE_VALUE; }
+  /* A trailing separator asks for a directory, which NTFS refuses for a file. */
+  size_t pl = wcslen(p);
+  if (k == 1 && pl && (p[pl - 1] == L'\\' || p[pl - 1] == L'/')) { SetLastError(ERROR_DIRECTORY); return INVALID_HANDLE_VALUE; }
   /* A directory opens only with FILE_FLAG_BACKUP_SEMANTICS, as on NTFS; Ruby's open of one then reports EISDIR. */
   if (k == 2) {
     if (!(fl & FILE_FLAG_BACKUP_SEMANTICS)) { SetLastError(ERROR_ACCESS_DENIED); return INVALID_HANDLE_VALUE; }
@@ -261,6 +264,12 @@ WRAP(BOOL, GetFileInformationByHandleEx, (HANDLE h, FILE_INFO_BY_HANDLE_CLASS c,
   if (!f) return REAL(GetFileInformationByHandleEx)(h, c, b, n);
   if (c == FileAttributeTagInfo && n >= sizeof(FILE_ATTRIBUTE_TAG_INFO)) {
     FILE_ATTRIBUTE_TAG_INFO *t = b; t->FileAttributes = attrs(f->k); t->ReparseTag = 0;
+    return TRUE;
+  }
+  /* Ruby's File.identical? and stat's inode, the same as GetFileInformationByHandle's. */
+  if (c == FileIdInfo && n >= sizeof(FILE_ID_INFO)) {
+    FILE_ID_INFO *t = b; unsigned long long x = hsh(f->key);
+    memset(t, 0, sizeof *t); t->VolumeSerialNumber = 0xC7A7E; memcpy(&t->FileId, &x, sizeof x);
     return TRUE;
   }
   SetLastError(ERROR_NOT_SUPPORTED);

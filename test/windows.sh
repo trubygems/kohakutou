@@ -26,6 +26,8 @@ for d in "$STAGE"/*/; do
   name=$(basename "$d"); d=${d%/}; log="$OUT/$name.build.log"
   if [ "$name" = pg ]; then
     if [ -n "$(command -v pg_ctl 2>/dev/null || true)" ]; then
+      # GitHub's image sets these for its own Postgres; this cluster's superuser is whoever ran initdb.
+      unset PGUSER PGPASSWORD PGDATABASE PGHOST PGPORT PGDATA
       PGDATA="${KOH_WORK}/test-pgdata"
       PGDATAU="$(cygpath -u "$PGDATA")"
       if [ ! -f "$PGDATAU/PG_VERSION" ]; then

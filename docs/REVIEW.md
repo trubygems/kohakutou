@@ -87,6 +87,10 @@ in MSYS2 CLANG64 under Prism), and the llvm-mingw path and its `x64-pins` were r
 - The POSIX and Windows VFS share one index, `runtime/vfs-index.h`: normalising, the hash (ignoring case on
   Windows), the format check and the index build, with each directory linking its entries. POSIX listings use those
   links too, rather than a range query under the lock.
+- The differential VFS check's first Linux run found four disagreements with a real tree, each fixed in
+  `runtime/vfs.c`: a path under a packed file fails with `ENOTDIR`, not `ENOENT`; `.`, `..` and a trailing slash
+  need what comes before them to be a directory, as the kernel walks it; a packed directory's size isn't 0; and
+  `fstat` of a packed file's descriptor gives the packed file's inode and device, not its copy's.
 
 ## Resolved, from the 2026-11-12 review
 

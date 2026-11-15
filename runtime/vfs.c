@@ -78,6 +78,7 @@ REAL(int, futimens, (int, const struct timespec *))
 /* A directory opened by descriptor is a descriptor of the real "/". The kernel then gets fstat, dup and
    read (EISDIR) right with nothing here involved, and this table says which packed directory each one
    stands for. The device and inode catch an entry left behind by a close that didn't come through here. */
+REAL(int, fstat, (int, struct stat *))
 typedef struct { char *key; dev_t dev; ino_t ino; } VF;
 static VF *vf; static int vf_cap, vf_live;
 static void vf_drop(int fd) {                           /* with mu held */
@@ -86,7 +87,7 @@ static void vf_drop(int fd) {                           /* with mu held */
 }
 static int vf_add(int fd, const char *key) {
   struct stat s; char *k = strdup(key);
-  if (!k || fstat(fd, &s)) { free(k); return -1; }
+  if (!k || __real_fstat(fd, &s)) { free(k); return -1; }
   pthread_mutex_lock(&mu);
   if (fd >= vf_cap) {
     int n = vf_cap ? vf_cap : 64; while (n <= fd) n *= 2;
@@ -100,13 +101,13 @@ static int vf_add(int fd, const char *key) {
   pthread_mutex_unlock(&mu);
   return 0;
 }
-/* 1 if fd stands for a packed directory, and copies its key. With none open, costs no lock. */
+/* 1 if fd stands for a packed file or directory, and copies its key. With none open, costs no lock. */
 static int vf_get(int fd, char *key) {
   int r = 0; struct stat s;
   if (fd < 0 || !__atomic_load_n(&vf_live, __ATOMIC_ACQUIRE)) return 0;
   pthread_mutex_lock(&mu);
   if (fd < vf_cap && vf[fd].key) {
-    if (!fstat(fd, &s) && s.st_dev == vf[fd].dev && s.st_ino == vf[fd].ino) { strcpy(key, vf[fd].key); r = 1; }
+    if (!__real_fstat(fd, &s) && s.st_dev == vf[fd].dev && s.st_ino == vf[fd].ino) { strcpy(key, vf[fd].key); r = 1; }
     else vf_drop(fd);
   }
   pthread_mutex_unlock(&mu);
@@ -119,6 +120,32 @@ static void vf_del(int fd) {
   pthread_mutex_unlock(&mu);
 }
 
+/* The kernel walks a path part by part, so a part followed by another, "." and ".." included, or by a trailing
+   slash, must be a directory, which norm's lexical answer doesn't check. 0, or the errno the walk stops with. */
+static int walk(const char *a) {
+  size_t al = strlen(a);
+  if (!strstr(a, "/.") && a[al - 1] != '/') return 0;   /* nothing norm would hide */
+  char o[PATH_MAX]; size_t r = sizeof ROOT - 2; const char *s = a;
+  o[0] = 0;
+  while (*s) {
+    while (*s == '/') s++;
+    if (!*s) break;
+    const char *e = s; while (*e && *e != '/') e++;
+    size_t l = e - s, ol = strlen(o);
+    if (l == 2 && s[0] == '.' && s[1] == '.') { while (ol > 0 && o[--ol] != '/') {} o[ol] = 0; }
+    else if (!(l == 1 && s[0] == '.')) {
+      if (ol + l + 2 >= sizeof o) return 0;
+      if (ol) o[ol++] = '/';
+      memcpy(o + ol, s, l); o[ol + l] = 0;
+    }
+    if (*e && !strncmp(o, ROOT + 1, r) && (!o[r] || o[r] == '/')) {   /* something follows, in the db */
+      int k = kind(o[r] ? o + r + 1 : "", 0);
+      if (k != 2) return k ? ENOTDIR : ENOENT;
+    }
+    s = e;
+  }
+  return 0;
+}
 static int virt(const char *p, char *key) {             /* 1 if p lives in the db; key is db path */
   char a[PATH_MAX * 2], n[PATH_MAX], c[PATH_MAX];
   if (!koh_vfs_db || !p) return 0;
@@ -132,9 +159,12 @@ static int virt(const char *p, char *key) {             /* 1 if p lives in the d
   size_t r = sizeof ROOT - 2;                           /* the root without its slash */
   if (strncmp(n, ROOT + 1, r) || (n[r] && n[r] != '/')) return 0;
   strcpy(key, n[r] ? n + r + 1 : "");
+  int e = walk(a);
+  if (e) { key[0] = KOH_BAD; key[1] = (char)e; key[2] = 0; }
   return 1;
 }
 static int virt_at(int dfd, const char *p, char *key) {
+  if (p && !p[0] && dfd >= 0) return vf_get(dfd, key);  /* AT_EMPTY_PATH */
   if (p && p[0] != '/' && dfd >= 0) {                   /* relative to dfd, whatever the cwd is */
     char d[PATH_MAX], a[PATH_MAX * 2];
     if (!vf_get(dfd, d)) return 0;
@@ -168,7 +198,7 @@ static void trace(const char *key, int k) {             /* KOH_TRACE: each packe
 }
 static int vopen(const char *key, int flags) {
   long long sz = 0; int k = kind(key, &sz);
-  if (!k) { errno = ENOENT; return -1; }
+  if (!k) { errno = missing(key); return -1; }
   trace(key, k);
   if ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC))) { errno = EROFS; return -1; }
   if (k == 1 && (flags & O_DIRECTORY)) { errno = ENOTDIR; return -1; }
@@ -208,12 +238,14 @@ static int vopen(const char *key, int flags) {
   struct timespec ts[2] = { { koh_vfs_mtime, 0 }, { koh_vfs_mtime, 0 } };
   __real_futimens(fd, ts); __real_fchmod(fd, 0444);
   lseek(fd, 0, SEEK_SET);
+  if (vf_add(fd, key)) { __real_close(fd); errno = ENOMEM; return -1; }   /* so fstat says what stat does */
   return fd;
 }
 static int vstat(const char *key, struct stat *st) {
   long long sz = 0; int k = kind(key, &sz);
-  if (!k) { errno = ENOENT; return -1; }
+  if (!k) { errno = missing(key); return -1; }
   trace(key, k);
+  if (k == 2) sz = 4096;                                /* as ext4 says, as a real directory is never empty */
   memset(st, 0, sizeof *st);
   st->st_mode = k == 2 ? (S_IFDIR | 0555) : (S_IFREG | 0444);
   st->st_nlink = 1; st->st_size = sz; st->st_blksize = 4096; st->st_blocks = (sz + 511) / 512;
@@ -244,10 +276,11 @@ int k_close_nocancel(int fd) { vf_del(fd); return __real_close_nocancel(fd); }
 #endif
 WRAP_I(int, stat, (const char *p, struct stat *s)) { K; return virt(p, key) ? vstat(key, s) : __real_stat(p, s); }
 WRAP_I(int, lstat, (const char *p, struct stat *s)) { K; return virt(p, key) ? vstat(key, s) : __real_lstat(p, s); }
+WRAP_I(int, fstat, (int fd, struct stat *s)) { K; return vf_get(fd, key) ? vstat(key, s) : __real_fstat(fd, s); }
 WRAP_I(int, fstatat, (int d, const char *p, struct stat *s, int f)) { K; return virt_at(d, p, key) ? vstat(key, s) : __real_fstatat(d, p, s, f); }
 static int vaccess(const char *key, int m) {
   int k = kind(key, 0);
-  if (!k) { errno = ENOENT; return -1; }
+  if (!k) { errno = missing(key); return -1; }
   if (m & W_OK) { errno = EROFS; return -1; }
   if ((m & X_OK) && k == 1) { errno = EACCES; return -1; }  /* as stat's 0444 says: a packed file can't run */
   return 0;
@@ -272,14 +305,14 @@ char *k_realpath(const char *p, char *out) {
 WRAP(char *, realpath, (const char *p, char *out)) {
 #endif
   K; if (!virt(p, key)) return __real_realpath(p, out);
-  if (!kind(key, 0)) { errno = ENOENT; return 0; }
+  if (!kind(key, 0)) { errno = missing(key); return 0; }
   if (!out && !(out = malloc(PATH_MAX))) { errno = ENOMEM; return 0; }
   snprintf(out, PATH_MAX, key[0] ? ROOT "/%s" : ROOT, key);
   return out;
 }
 WRAP(ssize_t, readlink, (const char *p, char *b, size_t n)) {
   K; if (!virt(p, key)) return __real_readlink(p, b, n);
-  errno = kind(key, 0) ? EINVAL : ENOENT; return -1;
+  errno = kind(key, 0) ? EINVAL : missing(key); return -1;
 }
 WRAP(int, chdir, (const char *p)) {
   K; if (!virt(p, key)) {
@@ -291,7 +324,7 @@ WRAP(int, chdir, (const char *p)) {
     return r;
   }
   int k = kind(key, 0);
-  if (k != 2) { errno = k ? ENOTDIR : ENOENT; return -1; }
+  if (k != 2) { errno = k ? ENOTDIR : missing(key); return -1; }
   vchdir(key);
   return 0;
 }
@@ -350,7 +383,7 @@ static VD *mkvd(const char *key, int fd) {
 WRAP_I(DIR *, opendir, (const char *p)) {
   K; if (!virt(p, key)) return __real_opendir(p);
   int k = kind(key, 0);
-  if (k != 2) { errno = k ? ENOTDIR : ENOENT; return 0; }
+  if (k != 2) { errno = k ? ENOTDIR : missing(key); return 0; }
   int fd = vopen(key, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (fd < 0) return 0;
   VD *v = mkvd(key, fd);
@@ -358,7 +391,9 @@ WRAP_I(DIR *, opendir, (const char *p)) {
   return (DIR *)v;
 }
 WRAP_I(DIR *, fdopendir, (int fd)) {
-  K; return vf_get(fd, key) ? (DIR *)mkvd(key, fd) : __real_fdopendir(fd);
+  K; if (!vf_get(fd, key)) return __real_fdopendir(fd);
+  if (kind(key, 0) != 2) { errno = ENOTDIR; return 0; }
+  return (DIR *)mkvd(key, fd);
 }
 WRAP_I(struct dirent *, readdir, (DIR *d)) {
   if (!isvd(d)) return __real_readdir(d);
@@ -413,8 +448,8 @@ WRAP(int, eaccess, (const char *p, int m)) { K; return virt(p, key) ? vaccess(ke
 /* What a read-only filesystem says to anything that would change it. These have to be refused rather than
    passed on, and not only for the error code: a packed directory's descriptor is really one of "/", so
    fchmod on it would reach the real root. */
-static int ro(const char *key) { errno = kind(key, 0) ? EROFS : ENOENT; return -1; }
-static int ro_new(const char *key) { errno = kind(key, 0) ? EEXIST : EROFS; return -1; }
+static int ro(const char *key) { errno = kind(key, 0) ? EROFS : missing(key); return -1; }
+static int ro_new(const char *key) { errno = key[0] == KOH_BAD ? missing(key) : kind(key, 0) ? EEXIST : EROFS; return -1; }
 static int ro_dest(void) { errno = EROFS; return -1; }
 
 WRAP(int, mkdir, (const char *p, mode_t m)) { K; return virt(p, key) ? ro_new(key) : __real_mkdir(p, m); }
@@ -456,14 +491,17 @@ WRAP(int, fchmod, (int fd, mode_t m)) { K; return vf_get(fd, key) ? ro(key) : __
 WRAP(int, fchown, (int fd, uid_t u, gid_t g)) { K; return vf_get(fd, key) ? ro(key) : __real_fchown(fd, u, g); }
 WRAP(int, futimens, (int fd, const struct timespec *t)) { K; return vf_get(fd, key) ? ro(key) : __real_futimens(fd, t); }
 WRAP(int, fchdir, (int fd)) {
-  K; if (vf_get(fd, key)) { vchdir(key); return 0; }
+  K; if (vf_get(fd, key)) {
+    if (kind(key, 0) != 2) { errno = ENOTDIR; return -1; }
+    vchdir(key); return 0;
+  }
   int r = __real_fchdir(fd);
   if (!r) cwd_set(0);
   return r;
 }
 
 /* A packed file has no mode to run with, and stat says so. */
-static int noexec(const char *key) { errno = kind(key, 0) ? EACCES : ENOENT; return -1; }
+static int noexec(const char *key) { errno = kind(key, 0) ? EACCES : missing(key); return -1; }
 WRAP(int, execve, (const char *p, char *const a[], char *const e[])) { K; return virt(p, key) ? noexec(key) : __real_execve(p, a, e); }
 WRAP(int, posix_spawn, (pid_t *pid, const char *p, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *at, char *const a[], char *const e[])) {
   K; if (virt(p, key)) { noexec(key); return errno; }
@@ -487,7 +525,7 @@ WRAP(FILE *, freopen, (const char *p, const char *m, FILE *f)) {
 }
 /* The filesystem itself: read-only, with nothing free. */
 static int vstatvfs(const char *key, struct statvfs *v) {
-  if (!kind(key, 0)) { errno = ENOENT; return -1; }
+  if (!kind(key, 0)) { errno = missing(key); return -1; }
   memset(v, 0, sizeof *v);
   v->f_bsize = v->f_frsize = 4096; v->f_flag = ST_RDONLY | ST_NOSUID; v->f_namemax = NAME_MAX; v->f_fsid = 0x6b6f68;
   return 0;
@@ -495,7 +533,7 @@ static int vstatvfs(const char *key, struct statvfs *v) {
 WRAP(int, statvfs, (const char *p, struct statvfs *v)) { K; return virt(p, key) ? vstatvfs(key, v) : __real_statvfs(p, v); }
 WRAP(int, fstatvfs, (int fd, struct statvfs *v)) { K; return vf_get(fd, key) ? vstatvfs(key, v) : __real_fstatvfs(fd, v); }
 static int vstatfs(const char *key, struct statfs *f) {
-  if (!kind(key, 0)) { errno = ENOENT; return -1; }
+  if (!kind(key, 0)) { errno = missing(key); return -1; }
   memset(f, 0, sizeof *f);
   f->f_bsize = 4096;
 #ifdef __APPLE__
@@ -511,7 +549,7 @@ WRAP_I(int, statfs, (const char *p, struct statfs *f)) { K; return virt(p, key) 
 WRAP_I(int, fstatfs, (int fd, struct statfs *f)) { K; return vf_get(fd, key) ? vstatfs(key, f) : __real_fstatfs(fd, f); }
 static long vpathconf(const char *key, int n) {
   int k = kind(key, 0);
-  if (!k) { errno = ENOENT; return -1; }
+  if (!k) { errno = missing(key); return -1; }
   switch (n) {
   case _PC_NAME_MAX: return NAME_MAX;
   case _PC_PATH_MAX: return PATH_MAX;
@@ -533,7 +571,7 @@ char *k_realpath_old(const char *p, char *o) { return k_realpath(p, o); }
 /* dir.c asks these before globbing: filesystem type, case sensitivity, and the on-disk name. */
 static int vattr(const char *key, struct attrlist *al, void *buf, size_t size) {
   long long sz = 0; int k = kind(key, &sz);
-  if (!k) { errno = ENOENT; return -1; }
+  if (!k) { errno = missing(key); return -1; }
   trace(key, k);
   char *out = buf, *p = out + 4;
   if (al->volattr) {
@@ -588,7 +626,7 @@ oom:
 __attribute__((constructor(101))) static void vfs_resolve(void) {
 #define X(n) *(void **)&__real_##n = dlsym(RTLD_NEXT, #n);
 #define XI(n) *(void **)&__real_##n = dlsym(RTLD_NEXT, #n __DARWIN_SUF_64_BIT_INO_T);
-  XI(stat) XI(lstat) XI(fstatat) XI(opendir) XI(fdopendir) XI(readdir) XI(rewinddir) XI(telldir) XI(seekdir) XI(readdir_r) XI(statfs) XI(fstatfs) XI(scandir)
+  XI(stat) XI(lstat) XI(fstat) XI(fstatat) XI(opendir) XI(fdopendir) XI(readdir) XI(rewinddir) XI(telldir) XI(seekdir) XI(readdir_r) XI(statfs) XI(fstatfs) XI(scandir)
 #undef XI
   X(open) X(openat) X(close) X(access) X(faccessat) X(fopen) X(readlink) X(chdir) X(getcwd)
   X(closedir) X(dirfd) X(getattrlist) X(fgetattrlist)

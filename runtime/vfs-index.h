@@ -108,3 +108,19 @@ static int kind(const char *key, long long *size) {
   return e->k;
 }
 int koh_vfs_has(const char *key) { return kind(key, 0) != 0; }
+#ifndef KOH_NOCASE
+#include <errno.h>
+/* Why key, which isn't packed, can't be found: ENOTDIR when a part before its last names a file, as the kernel
+   says, else ENOENT. */
+#define KOH_BAD '\001'   /* a key that is KOH_BAD then an errno: the path can't be walked */
+static int missing(const char *key) {
+  if (key[0] == KOH_BAD) return (unsigned char)key[1];
+  char d[KOH_KEY_MAX]; snprintf(d, sizeof d, "%s", key);
+  for (char *s = strchr(d, '/'); s; s = strchr(s + 1, '/')) {
+    *s = 0; int k = kind(d, 0); *s = '/';
+    if (k == 1) return ENOTDIR;
+    if (!k) break;
+  }
+  return ENOENT;
+}
+#endif

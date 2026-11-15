@@ -439,12 +439,14 @@ WRAP(BOOL, FindClose, (HANDLE h)) {
   if (f) { fake_free(f); return TRUE; }
   return REAL(FindClose)(h);
 }
+/* The drive a packed current directory is on: whichever the program named, or was on, when it changed to it. */
+static wchar_t cwd_drive = L'C';
 /* The kernel can't resolve a path against a directory it has never heard of. */
 static int absolute(const wchar_t *p, wchar_t *out, size_t n) {
   char c[MAX];
   if (!p || p[0] == L'/' || p[0] == L'\\' || (p[0] && p[1] == L':') || !cwd_get(c)) return 0;
   wchar_t w[MAX]; MultiByteToWideChar(CP_UTF8, 0, c, -1, w, MAX);
-  swprintf(out, n, L"C:%ls\\%ls", w, p);
+  swprintf(out, n, L"%lc:%ls\\%ls", cwd_drive, w, p);
   return 1;
 }
 WRAP(DWORD, GetFullPathNameW, (LPCWSTR p, DWORD n, LPWSTR b, LPWSTR *fp)) {
@@ -455,7 +457,7 @@ WRAP(DWORD, GetCurrentDirectoryW, (DWORD n, LPWSTR b)) {
   char c[MAX];
   if (!cwd_get(c)) return REAL(GetCurrentDirectoryW)(n, b);
   wchar_t w[MAX]; char u[MAX + 2];
-  snprintf(u, sizeof u, "C:%s", c);
+  snprintf(u, sizeof u, "%c:%s", (char)cwd_drive, c);
   for (char *c = u; *c; c++) if (*c == '/') *c = '\\';
   DWORD l = MultiByteToWideChar(CP_UTF8, 0, u, -1, w, MAX);
   if (n < l) return l;
@@ -468,6 +470,10 @@ static int do_chdir(const wchar_t *p, int (*real)(const wchar_t *)) {
   char key[MAX];
   if (!virt(p, key)) { int r = real(p); if (!r) cwd_set(0); return r; }
   if (kind(key, 0) != 2) { errno = ENOENT; return -1; }
+  /* A relative or rooted path from a packed directory stays on its drive; from a real one, on that one's. */
+  wchar_t cur[MAX]; char was[MAX];
+  if (iswalpha(p[0]) && p[1] == L':') cwd_drive = p[0];
+  else if (!cwd_get(was) && REAL(GetCurrentDirectoryW)(MAX, cur) && iswalpha(cur[0]) && cur[1] == L':') cwd_drive = cur[0];
   /* The process's own cwd moves somewhere real, so a child or a call this file doesn't see isn't left
      in a directory the program has already left. */
   wchar_t sys[MAX]; if (GetSystemDirectoryW(sys, MAX)) SetCurrentDirectoryW(sys);

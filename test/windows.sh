@@ -8,6 +8,8 @@ M=$(cygpath -u "$KOH_WORK")
 . "$K/platform/windows/env.sh"
 OUT=$(cygpath -u "$M/out")
 export KOH_WORK="$KOH_WORK" KOH_LIBDIR="$M/static-libs" TMPDIR="$OUT" PATH="$M/ruby/bin:$KOH_PATH:/usr/bin:${PATH:-}"
+# A runner can have its own Ruby's GEM_PATH set, and the vfs test checks the binary doesn't pass one on.
+unset GEM_PATH GEM_HOME
 ONLY="$*"; PASS=0; FAIL=0; SKIP=0; STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$OUT"
@@ -35,8 +37,12 @@ for d in "$STAGE"/*/; do
         pg_ctl -D "$PGDATAU" -l "$PGDATAU/postgres.log" -o "-p 5432 -i" start >/dev/null 2>&1 || true
         for _ in $(seq 1 30); do pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 && break; sleep 1; done
       fi
+      # The test only sees a refused connection, so say here why the server isn't up.
+      pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 || { echo "postgres isn't ready:"; tail -20 "$PGDATAU/postgres.log" 2>&1; }
       psql -d postgres -c "CREATE USER postgres WITH PASSWORD 'example' SUPERUSER LOGIN;" >/dev/null 2>&1 || true
       psql -d postgres -c "ALTER USER postgres WITH SUPERUSER PASSWORD 'example';" >/dev/null 2>&1 || true
+    else
+      echo "no pg_ctl on PATH, so no postgres for the pg test"
     fi
   fi
   wanted "$name" || continue

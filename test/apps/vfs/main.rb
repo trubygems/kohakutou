@@ -240,11 +240,7 @@ t('reading a directory is refused') { refused { File.read(ROOT) } }
 LINUX = RUBY_PLATFORM.include?('linux')
 known('RbConfig.ruby is a real file', LINUX) { require 'rbconfig'; File.exist?(RbConfig.ruby) }
 t('Etc.getlogin with no passwd') { require 'etc'; Etc.getlogin; true }
-if WINDOWS
-  known('GEM_PATH stays out of child processes', true) { Gem.path; !ENV.key?('GEM_PATH') }
-else
-  t('GEM_PATH stays out of child processes') { Gem.path; !ENV.key?('GEM_PATH') }
-end
+t('GEM_PATH stays out of child processes') { Gem.path; !ENV.key?('GEM_PATH') }
 t('RubyGems still finds packed gems') { Gem.path.include?(File.expand_path('/__koh__')) }
 t('a debug eval in the environment does nothing') { !File.read('/__koh__/__boot.rb').include?('KOH_DEBUG_EVAL') }
 

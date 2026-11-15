@@ -40,7 +40,7 @@ for d in "$STAGE"/*/; do
       # The test only sees a refused connection, so say here why the server isn't up.
       pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 || { echo "postgres isn't ready:"; tail -20 "$PGDATAU/postgres.log" 2>&1; }
       psql -d postgres -c "CREATE USER postgres WITH PASSWORD 'example' SUPERUSER LOGIN;" >/dev/null 2>&1 || true
-      psql -d postgres -c "ALTER USER postgres WITH SUPERUSER PASSWORD 'example';" >/dev/null 2>&1 || true
+      psql -d postgres -c "ALTER USER postgres WITH SUPERUSER PASSWORD 'example';" >/dev/null || echo "couldn't set the postgres user's password"
     else
       echo "no pg_ctl on PATH, so no postgres for the pg test"
     fi

@@ -22,6 +22,10 @@ __asm__(".globl __security_push_cookie\n__security_push_cookie:\n  sub sp, sp, #
 #elif defined(__x86_64__)
 /* x64 keeps the cookie in a frame slot the caller allocates itself, so only the check is needed. MSVC's
    __chkstk probes without moving rsp, which is what compiler-rt's ___chkstk_ms does. */
+/* MSVC code imports ldexp from ucrtbase. On x64 mingwex defines ldexp too, so the import library's member, which also
+   defines it, would clash with mingwex's. Pointing the import at mingwex's copy keeps that member out. */
+#include <math.h>
+double (*koh_imp_ldexp)(double, int) __asm__("__imp_ldexp") = ldexp;
 uintptr_t __security_cookie = 0x2B992DDFA232;
 void __security_check_cookie(uintptr_t c) { (void)c; }
 __asm__(".globl __chkstk\n__chkstk:\n  jmp ___chkstk_ms\n");

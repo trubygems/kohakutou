@@ -26,9 +26,13 @@ export KOH_APPS=$STAGE
 # Installs the gems every build needs, some of which take arguments only platform/macos/build.sh knows.
 APPS=' ' sh "$K/platform/macos/build.sh" > "$LOGS/prepare.log" 2>&1 || { tail -20 "$LOGS/prepare.log"; echo "platform/macos/build.sh couldn't prepare, see $LOGS/prepare.log"; exit 1; }
 export PATH=$M/ruby/bin:/opt/homebrew/bin:$PATH PKG_CONFIG_LIBDIR=/nonexistent
+# For the libraries a koh.setup builds, which have to match the binary's architecture, not this shell's.
+export CC="$CLANG -arch $ARCH ${SDKROOT:+-isysroot $SDKROOT}"
 
-prepare() {  # installs an app's koh.install lines once each, and runs its koh.setup
+prepare() {  # runs an app's koh.setup, then installs its koh.install lines once each
   local line name ver stamp
+  # The setup first, as it can install a gem against what it builds, as pg's does with its own libpq.
+  [ ! -f koh.setup ] || sh koh.setup || return 1
   if [ -f koh.install ]; then
     while read -r line; do
       case "$line" in ''|\#*) continue ;; esac
@@ -42,7 +46,6 @@ prepare() {  # installs an app's koh.install lines once each, and runs its koh.s
       : > "$stamp"
     done < koh.install
   fi
-  [ ! -f koh.setup ] || sh koh.setup
 }
 
 # Everything it links has to be on every Mac.

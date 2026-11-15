@@ -28,6 +28,9 @@ SDK_VERSION=$(xcrun --show-sdk-version) && SDKROOT=$(xcrun --show-sdk-path) || {
 # SDKROOT, exported below, means clang never asks xcrun for the SDK.
 if [ "$ARCH" = x86_64 ] && [ "$(uname -m)" = arm64 ]; then
   PATH=$(dirname "$(xcrun -f clang)"):$(dirname "$(xcrun -f make)"):$PATH
+  # nokogiri gives libxml2's configure /usr/bin's ar and ranlib unless these are set.
+  AR=$(xcrun -f ar) RANLIB=$(xcrun -f ranlib)
+  export AR RANLIB
 fi
 export CLANG SDK_VERSION SDKROOT
 D=$M/deps

@@ -62,7 +62,11 @@ fi
 echo "make (first pass)"; STEP=make1
 make -j8 > ../make1.log 2>&1 || true
 N=$RBPFX-ucrt-ruby$(echo $KOH_RUBY_SERIES | tr -d .)0
-make $N.def >> ../make1.log 2>&1 || fail ../make1.log "make $N.def"
+if ! make $N.def >> ../make1.log 2>&1; then
+  # A miniruby that crashes says nothing, so say how: the Windows exception code, and what make ran it with.
+  [ ! -f miniruby.exe ] || { ./miniruby.exe -v; cmd //c 'miniruby.exe -e "p 1" & echo miniruby exit %ERRORLEVEL%'; make -n $N.def 2>&1 | grep -m3 -i miniruby; }
+  fail ../make1.log "make $N.def"
+fi
 llvm-dlltool -m $DLLTOOL_M -D ruby.exe -d $N.def -l lib$N.a
 echo "make (second pass)"; STEP=make2
 make -j8 > ../make2.log 2>&1 || fail ../make2.log make

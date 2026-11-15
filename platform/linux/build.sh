@@ -24,6 +24,7 @@ PACK_OPTS=""
 [ "${KOH_DEBUG-0}" != 1 ] || PACK_OPTS="$PACK_OPTS --debug"
 export PATH=/opt/ruby/bin:$PATH
 sh /koh/platform/hold-gems.sh /gems
+. /koh/platform/shadow-exts.sh
 RB=/b/ruby-$(ruby -e 'print RUBY_VERSION'); cd $RB
 mkdir -p /w /tmp /out
 INC="-I$RB -I$RB/include -I$RB/.ext/include/$(ruby -e 'print RbConfig::CONFIG["arch"]') -I/w"
@@ -91,6 +92,7 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
     gcc -O2 $INC -Ienc -c /w/encinit_min.c -o /w/encinit_min.o
     ENCINIT=/w/encinit_min.o
   fi
+  shadow_exts "ruby /koh/exe/koh" /w $1 linux $2 /gems "$RB" $([ "$KOH_MIN" != 1 ] || echo --min)
   gcc -O2 $INC -c /w/extinit.c -o /w/extinit.o
   gcc -O2 $INC -c /koh/runtime/stub.c -o /w/stub.o
   DLOBJ=""; DLWRAP=""; DLLIBS=""

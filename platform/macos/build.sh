@@ -17,7 +17,7 @@
 # KOH_RUNTIME_ONLY=1 links a section of zeros instead of a packed app, for lib/kohakutou/macho.rb to replace. See
 # build-runtime.sh.
 K=$(cd "$(dirname "$0")/../.." && pwd); A=${KOH_APPS:-$K/examples/pact_broker}; PACK="ruby $K/exe/koh"
-. "$K/platform/macos/env.sh"; D=$M/deps; RB=$M/ruby-$V
+. "$K/platform/macos/env.sh"; . "$K/platform/shadow-exts.sh"; D=$M/deps; RB=$M/ruby-$V
 PACK_OPTS="--skip-ext bundle,dylib"
 [ "${KOH_TRIM-1}" != 1 ] || PACK_OPTS="$PACK_OPTS --trim"
 [ "${KOH_Z-1}" != 1 ] || PACK_OPTS="$PACK_OPTS --compress"
@@ -98,6 +98,7 @@ build_app() {
 
   echo "gem libs:$GEMLIBS"
   printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void koh_register_static_exts(void){%s}\n' "$DECL" "$REG" > $W/static_exts.h
+  shadow_exts "$PACK" $W $name macos $app $M/gems "$RB"
   $CLANG -arch $ARCH -O2 $INC -c $W/extinit.c -o $W/extinit.o
   $CLANG -arch $ARCH -O2 $INC -c $K/runtime/stub.c -o $W/stub.o
   DLLIBS=""; : > $W/$name.link.log

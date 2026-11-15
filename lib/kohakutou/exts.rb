@@ -46,7 +46,7 @@ module Kohakutou
 
     def run
       FileUtils.mkdir_p(@work)
-      @extinit = File.read("#{@rb}/ext/extinit.c")
+      @extinit = File.binread("#{@rb}/ext/extinit.c")
       @alla = Dir.glob('ext/**/*.a', base: @rb).sort
       @exta, @gemlibs, @skip, @decls, @regs = [], [], [], [], []
       Closure.of(@gem_home, roots).each { |g| gem_exts(g) }
@@ -172,12 +172,12 @@ module Kohakutou
     end
 
     def write
-      File.write("#{@work}/extinit.c", @extinit)
-      File.write("#{@work}/static_exts.h",
+      File.binwrite("#{@work}/extinit.c", @extinit)
+      File.binwrite("#{@work}/static_exts.h",
                  "#{@decls.map { |x| " #{x}" }.join}\nextern void ruby_init_ext(const char *, void (*)(void));\n" \
                  "static void koh_register_static_exts(void){#{@regs.map { |x| " #{x}" }.join}}\n")
-      File.write("#{@work}/#{@name}.skip", @skip.map { |g| "#{g}\n" }.join)
-      File.write("#{@work}/#{@name}.exts.rsp", { 'ALLA' => @alla, 'EXTA' => @exta, 'GEMLIBS' => @gemlibs }
+      File.binwrite("#{@work}/#{@name}.skip", @skip.map { |g| "#{g}\n" }.join)
+      File.binwrite("#{@work}/#{@name}.exts.rsp", { 'ALLA' => @alla, 'EXTA' => @exta, 'GEMLIBS' => @gemlibs }
         .map { |k, v| "#{k}=#{Shellwords.escape(v.join(' '))}\n" }.join)
       say("gem libs:#{@gemlibs.map { |x| " #{x}" }.join}")
     end

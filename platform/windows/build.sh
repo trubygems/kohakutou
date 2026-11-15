@@ -18,6 +18,7 @@ unset GEM_HOME GEM_PATH RUBYOPT RUBYLIB
 # A runner may point these at a file only its own shell can see; this MSYS2 has its own /tmp and its own CA bundle.
 unset SSL_CERT_FILE CURL_CA_BUNDLE
 . "$(cygpath -u "$HERE")/env.sh"
+. "$(cygpath -u "$K")/platform/shadow-exts.sh"
 export PATH=$(cygpath -u "$M")/ruby/bin:$KOH_PATH:/usr/bin:$PATH
 set -e
 set -x
@@ -82,6 +83,7 @@ build_app() {
 
   echo "gem libs:$GEMLIBS"
   printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void koh_register_static_exts(void){%s}\n' "$DECL" "$REG" > $W/static_exts.h
+  shadow_exts "$PACK" $W $name windows $app $M/gems "$RB"
   $CC -O2 $INC -c $W/extinit.c -o $W/extinit.o
   $CC -O2 $INC -c $HERE/stub.c -o $W/stub.o
   DLOBJ=""; DLWRAP=""; DLLIBS=""; RENAMED=""

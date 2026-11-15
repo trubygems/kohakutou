@@ -169,6 +169,8 @@ TARGET, vendored sqlite, prism, CRLF line endings, `LIBS` with `-l$(…)`), a fi
 
 ### C2. Shadow run
 
+**In place 2026-11-15**: `platform/shadow-exts.sh`, sourced by each `build.sh`. Waiting on its first dispatch.
+
 In each `build.sh`, after the existing loop and before the link, run `koh exts` into `W/shadow/` and `diff` its
 `extinit.c`, `static_exts.h`, `.skip` and the three variables against the shell's. A difference prints both and
 **fails the build**. Skip the `make` in shadow mode (`--no-build`), since the objects already exist.

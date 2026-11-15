@@ -24,6 +24,8 @@
 #   both, so those lines go too and the checks run.
 # - 3.4 builds win32ole into every binary, and the link has no OLE libraries. On 4.0 it's a bundled gem, so isn't linked,
 #   and only Sequel's ADO adapter uses it, so leave it out and have both ship the same extensions.
+# - On x64, configure forces __builtin_setjmp, and clang's restores too little: after a raise, rb_vm_exec's locals are
+#   garbage and miniruby crashes generating builtin_binary. MSYS2's own package asks for setjmp, so do the same.
 # make install then stops unpacking bundled gems. Ruby and stdlib are installed by then, and gem
 # runs from the source tree's bin/.
 KOH_RUBY_SERIES=${KOH_RUBY_SERIES:-4.0}; PINS=$(cd "$(dirname "$0")/.." && pwd)/ruby-versions
@@ -49,8 +51,9 @@ koh_fetch_x64
 cd ruby-$V
 echo "configure"; STEP=configure
 perl -ni -e 'print unless /^\s*ac_cv_func_(round|tgamma)=no$/' configure
+SETJMP=; [ "$KOH_ARCH" != x64 ] || SETJMP=--with-setjmp-type=setjmp
 ./configure --prefix=/. --with-destdir=$M/ruby --disable-shared --disable-install-doc --with-static-linked-ext --without-gmp \
-  --with-out-ext=gdbm,readline,dbm,fiddle,win32ole CC=$CC CXX=$CXX $CROSS \
+  --with-out-ext=gdbm,readline,dbm,fiddle,win32ole CC=$CC CXX=$CXX $CROSS $SETJMP \
   ac_cv_func_clock_gettime=yes ac_cv_func_clock_getres=yes ac_cv_func_chown=yes \
   ac_cv_func_getuid=yes ac_cv_func_geteuid=yes ac_cv_func_getgid=yes ac_cv_func_getegid=yes > ../configure.log 2>&1 || fail ../configure.log configure
 perl -0pi -e 's/^(\$\(RUBY_EXP\):.*\n)(\t.*\n)+/$1\t\@echo | \$(CC) -xc -c - -o \$\@\n/m' GNUmakefile

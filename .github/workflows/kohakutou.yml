@@ -115,7 +115,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ fromJSON(inputs.arch && format('["{0}"]', inputs.arch) || '["arm64", "x86_64"]') }}
-        ruby: ['4.0']
+        ruby: ['4.0', '3.4']
     env:
       KOH_RUBY_SERIES: ${{ matrix.ruby }}
       # Pass through the arch under Rosetta: match the runner's machine arch regardless of the shell.

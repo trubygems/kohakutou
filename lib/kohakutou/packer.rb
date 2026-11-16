@@ -111,9 +111,45 @@ module Kohakutou
         s.require_paths.each { |rp| lp << "gems/#{s.full_name}/#{rp}" unless rp.start_with?('/') || rp.include?('extensions') }
       end
       lp.push('stdlib', 'stdlib-arch', 'koh-lib')  # gems first, so a gem replaces its stdlib version
+      follow_runtime unless SELF_HOSTED
       add(@app.dir, 'app', SKIP_APP_DIR)
       @files.reject! { |path, file| path.start_with?('app/') && @leave_out.include?(File.expand_path(file)) }
       lp.uniq
+    end
+
+    # Run from a gem, rbconfig.rb is the packing Ruby's, which can be another platform's (an arm64 Ruby packing for
+    # Rosetta, glibc packing for musl) or patch level. Gems ask it which platform and Ruby they're on, so what says
+    # that is taken from the runtime when it loads. The build settings stay the packing Ruby's: nothing in a koh binary
+    # builds an extension.
+    FOLLOW_RUNTIME = <<~'RUBY'
+
+      # Added by koh pack: the platform and version are the runtime's, whichever Ruby packed this.
+      module RbConfig
+        platform, version = RUBY_PLATFORM, RUBY_VERSION
+        cpu, os = platform.split('-', 2)
+        major, minor, teeny = version.split('.')
+        dlext, soext, exeext, sitearch = 'so', 'so', '', platform
+        case os
+        when /\Adarwin/ then vendor, dlext, soext = 'apple', 'bundle', 'dylib'
+        when /\Amingw/ then vendor, os, soext, exeext, sitearch = 'w64', 'mingw32', 'dll', '.exe', "#{cpu}-#{os.split('-').last}"
+        else vendor = cpu == 'x86_64' ? 'pc' : 'unknown'
+        end
+        triplet = "#{cpu}-#{vendor}-#{os}"
+        { 'arch' => platform, 'sitearch' => sitearch, 'host' => triplet, 'target' => triplet,
+          'host_cpu' => cpu, 'target_cpu' => cpu, 'host_os' => os, 'target_os' => os, 'host_vendor' => vendor,
+          'target_vendor' => vendor, 'DLEXT' => dlext, 'SOEXT' => soext, 'EXEEXT' => exeext, 'MAJOR' => major,
+          'MINOR' => minor, 'TEENY' => teeny, 'PATCHLEVEL' => RUBY_PATCHLEVEL.to_s, 'RUBY_PROGRAM_VERSION' => version }.each do |k, v|
+          CONFIG[k] = v.dup
+          MAKEFILE_CONFIG[k] = v.dup
+        end
+      end
+    RUBY
+
+    def follow_runtime
+      rc = @files['stdlib-arch/rbconfig.rb'] or raise Error, "no rbconfig.rb in #{RbConfig::CONFIG['archdir']}"
+      patched = "#{@out}.rbconfig-runtime"
+      File.write(patched, File.read(rc) + FOLLOW_RUNTIME)
+      @files['stdlib-arch/rbconfig.rb'] = patched
     end
 
     # The runtime starts app/main.rb, so a bin gets one that runs it as if it had been run itself.

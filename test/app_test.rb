@@ -207,5 +207,28 @@ app('koh.libs.windows' => "-lpq\n") do |dir|
   check 'a per-OS koh.libs needs linking', Kohakutou::Prebuilt.blockers(dir, App.new(dir)) == ['the app has a koh.libs.windows, which needs linking']
 end
 
+# A gem's pack takes this Ruby's rbconfig.rb, and what it adds makes the platform and version the runtime's. These are
+# what each released 4.0.9 runtime's own rbconfig.rb says.
+require_relative '../lib/kohakutou/packer'
+{
+  'x86_64-linux-musl' => %w[x86_64-linux-musl x86_64-pc-linux-musl x86_64 linux-musl pc so so],
+  'aarch64-linux-musl' => %w[aarch64-linux-musl aarch64-unknown-linux-musl aarch64 linux-musl unknown so so],
+  'x86_64-darwin27' => %w[x86_64-darwin27 x86_64-apple-darwin27 x86_64 darwin27 apple bundle dylib],
+  'arm64-darwin27' => %w[arm64-darwin27 arm64-apple-darwin27 arm64 darwin27 apple bundle dylib],
+  'x64-mingw-ucrt' => %w[x64-ucrt x64-w64-mingw32 x64 mingw32 w64 so dll .exe],
+  'aarch64-mingw-ucrt' => %w[aarch64-ucrt aarch64-w64-mingw32 aarch64 mingw32 w64 so dll .exe]
+}.each_with_index do |(platform, (sitearch, triplet, cpu, os, vendor, dlext, soext, exeext)), i|
+  src = File.read($LOADED_FEATURES.find { |f| f.end_with?('/rbconfig.rb') }) + Kohakutou::Packer::FOLLOW_RUNTIME
+  src = src.gsub('module RbConfig', "module RbConfigFor#{i}").sub('RUBY_PLATFORM, RUBY_VERSION', "#{platform.dump}, '9.8.7'")
+  eval(src, TOPLEVEL_BINDING, "rbconfig for #{platform}")
+  mod = Object.const_get("RbConfigFor#{i}")
+  want = { 'arch' => platform, 'sitearch' => sitearch, 'host' => triplet, 'target' => triplet, 'host_cpu' => cpu,
+           'target_cpu' => cpu, 'host_os' => os, 'target_os' => os, 'host_vendor' => vendor, 'target_vendor' => vendor,
+           'DLEXT' => dlext, 'SOEXT' => soext, 'EXEEXT' => exeext.to_s, 'MAJOR' => '9', 'MINOR' => '8', 'TEENY' => '7',
+           'RUBY_PROGRAM_VERSION' => '9.8.7' }
+  wrong = want.reject { |k, v| mod::CONFIG[k] == v && mod::MAKEFILE_CONFIG[k] == v }
+  check "a gem's pack says it's #{platform}#{" (not #{wrong.keys.join(', ')})" unless wrong.empty?}", wrong.empty?
+end
+
 abort "#{$failed} failed" if $failed > 0
 puts 'app checks passed'

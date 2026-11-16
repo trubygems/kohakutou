@@ -116,3 +116,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash platform/linux/release-runtime.sh publish dist "$GITHUB_REF_NAME"
+
+      # After the runtimes, so a gem goes out only with a release. Gitea doesn't let a job token write to a user's
+      # packages, so this takes an access token.
+      - name: Publish the gem
+        if: github.event_name == 'push'
+        env:
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          bash platform/release-gem.sh build "$GITHUB_REF_NAME" gem
+          bash platform/release-gem.sh push gem

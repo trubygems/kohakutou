@@ -64,7 +64,14 @@ Any other key is refused, rather than silently ignored. Flags win over the file.
 [`examples/bundled`](examples/bundled).
 
 It's also a gem, for `koh pack` and `koh join` from a Ruby of your own. `koh build` runs only from the binary, as it
-uses that binary's runtime. To build the gem:
+uses that binary's runtime. `pack` takes the stdlib of the Ruby running it, so that Ruby has to be the runtime's
+series: `join` refuses another, and warns about another patch level. Each `rel-*` tag publishes the gem to Gitea:
+
+```sh
+gem install kohakutou --source https://git/api/packages/you54f/rubygems
+```
+
+To build it:
 
 ```sh
 gem build kohakutou.gemspec

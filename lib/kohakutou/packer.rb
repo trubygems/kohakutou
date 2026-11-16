@@ -5,12 +5,16 @@ require 'rubygems'
 require 'zlib'
 require_relative 'version'
 require_relative 'database'
+require_relative 'join'
 
 module Kohakutou
   # Packs stdlib, an app's gems and the app into a SQLite database, which the runtime serves as a filesystem.
   class Packer
     RUNTIME = File.expand_path('../../runtime', __dir__)
-    SKIP_EXT = %w[o a so c h cc cpp gemspec].freeze
+    # Native libraries too: the runtime links extensions statically and won't dlopen from the pack, so a Ruby's own
+    # .bundle, .so or .dll files are dead weight, as are the debug symbols beside them.
+    SKIP_EXT = %w[o a so bundle dylib dll c h cc cpp gemspec].freeze
+    SKIP_DEBUG = %r{\.dSYM(/|\z)}
     # Gems read data files outside their require paths (pact_broker's db/ and public/), so take the
     # whole gem apart from its build tree, and its tests when trimming. A require path is always kept.
     BUILD_DIRS = %w[ext ports tmp patches gumbo-parser .github].freeze
@@ -67,7 +71,7 @@ module Kohakutou
       return unless File.directory?(dir)
       Find.find(dir) do |f|
         next unless File.file?(f)
-        next if f =~ @skip_file
+        next if f =~ @skip_file || f =~ SKIP_DEBUG
         rel = f.delete_prefix(dir + '/')
         next if skip_dir && rel =~ skip_dir
         @files["#{prefix}/#{rel}"] = f
@@ -150,6 +154,11 @@ module Kohakutou
         boot = debug
       end
       @files['__boot.rb'] = boot
+      # The Ruby whose stdlib this is, which join checks against the runtime's. Too short to deflate, so join can find
+      # it in the db's bytes.
+      version = "#{@out}.ruby"
+      File.write(version, "#{Join::RUBY_MARK}#{RUBY_VERSION}\n")
+      @files['__ruby_version'] = version
     end
 
     # koh.selfruby: RbConfig.ruby is this binary, which acts as Ruby when the app runs it. See stub.c.

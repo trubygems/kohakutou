@@ -2,6 +2,7 @@
 # what it writes, and Apple's tools reading it, is in test/native.sh.
 # usage: ruby test/macho_test.rb
 require 'digest/sha2'
+require 'stringio'
 require 'tmpdir'
 require_relative '../lib/kohakutou/join'
 
@@ -183,6 +184,23 @@ Dir.mktmpdir do |dir|
   check('join: replaces a trailer', File.binread("#{dir}/two") == trailer[db])
   check('join: sees through a trailer', Join.runtime_size("#{dir}/two") == File.size("#{dir}/elf"))
   check('join: sees a bare runtime', Join.runtime_size("#{dir}/elf") == File.size("#{dir}/elf"))
+
+  # A database packed by another Ruby series is refused, another patch level warned about, and one without the mark
+  # (packed before it existed) or a runtime without a version is let through.
+  File.binwrite("#{dir}/rt", "#{elf}ruby 4.0.9 (2026-10-23 revision 3e93b23afc) [aarch64-linux]\0")
+  db_of = ->(v) { File.binwrite("#{dir}/v#{v}", "SQLite#{v ? "#{Join::RUBY_MARK}#{v}\n" : ''}rest"); "#{dir}/v#{v}" }
+  refuses('join: another series', 'packed with Ruby 3.4.12, but the runtime is 4.0.9') { Join.check_ruby("#{dir}/rt", db_of['3.4.12']) }
+  warned = lambda do |v|
+    old, $stderr = $stderr, StringIO.new
+    Join.check_ruby("#{dir}/rt", db_of[v])
+    $stderr.string
+  ensure
+    $stderr = old
+  end
+  check('join: warns of another patch level', warned['4.0.7'].include?('packed with Ruby 4.0.7, and the runtime is 4.0.9'))
+  check('join: quiet for the same Ruby', warned['4.0.9'].empty?)
+  check('join: lets through a database without the mark', warned[nil].empty?)
+  check('join: lets through a runtime without a version', (Join.check_ruby("#{dir}/elf", db_of['3.4.12']); true))
 end
 
 puts($failed.zero? ? 'all passed' : "#{$failed} failed")

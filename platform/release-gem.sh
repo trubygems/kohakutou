@@ -31,9 +31,11 @@ push() {
   local dir=$1 gem code
   gem=$(ls "$dir"/kohakutou-*.gem) || die "no gem in $dir"
   [ -n "${PACKAGES_TOKEN:-}" ] || die "PACKAGES_TOKEN is needed to push"
-  # The token goes on stdin, as arguments can be read from the process list.
+  # The token goes on stdin, as arguments can be read from the process list. The body is the gem itself, as gem push
+  # sends it: curl's default form type makes Gitea look for a multipart file.
   code=$(printf 'header = "Authorization: token %s"\n' "$PACKAGES_TOKEN" |
-    curl -sS -K - --connect-timeout 10 -o /dev/stderr -w '%{http_code}' -X POST --data-binary "@$gem" \
+    curl -sS -K - --connect-timeout 10 -o /dev/stderr -w '%{http_code}' -X POST \
+      -H 'Content-Type: application/octet-stream' --data-binary "@$gem" \
       "$GITHUB_SERVER_URL/api/packages/$GITHUB_REPOSITORY_OWNER/rubygems/api/v1/gems")
   case $code in
     201) echo "pushed $(basename "$gem")" ;;

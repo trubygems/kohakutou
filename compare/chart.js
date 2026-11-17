@@ -2,7 +2,7 @@
 const fs = require('fs'), path = require('path');
 const [head, ...lines] = fs.readFileSync(path.join(__dirname, 'results/summary.tsv'), 'utf8').trim().split('\n').map(l => l.split('\t'));
 const rows = lines.map(l => Object.fromEntries(head.map((h, i) => [h, l[i]])));
-const LABEL = { kohakutou: 'Kohakutou', truby: 'traveling-ruby', ocran: 'Ocran', tebako1: 'Tebako v1', tebako2: 'Tebako v2', kompo: 'Kompo', cosmo: 'CosmoRuby' };
+const LABEL = { kohakutou: 'Kohakutou', truby: 'traveling-ruby', ocran: 'Ocran', tebako1: 'Tebako v1', tebako2: 'Tebako v2', kompo: 'Kompo', cosmo: 'CosmoRuby', rubytranspiler: 'rubytranspiler' };
 // Tools with no working broker keep only the client's bar. ruby-packer is left out, as neither of its apps works.
 const tools = rows.filter(r => LABEL[r.name]).sort((a, b) => a.client_gz_mb - b.client_gz_mb);
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');

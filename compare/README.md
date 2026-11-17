@@ -4,10 +4,12 @@ The same two apps packaged with each tool, then tested in the same way. `pact_br
 a web app with puma, sqlite3 and nokogiri. `pact_broker-client` is the simple one, and it talks to the
 broker over HTTP.
 
-Kohakutou is the smallest here, has the quickest client command, and is the only tool whose output also
-ran on Alpine without a separate build. It starts about as fast as plain Ruby without Bundler, so packing
-adds no real cost at launch, but it isn't faster than that. Its costs are a compiler at packaging time and
-a long Ruby image build. Only traveling-ruby passes on the broker without a compiler, by shipping a
+Of the tools that package any app, Kohakutou is the smallest, has the quickest client command, and is the
+only one whose output also ran on Alpine without a separate build. rubytranspiler beats it on all three,
+at half the download and with 37 of 39 checks passed, but it is a port of these two apps to mruby rather
+than a packager, so it only shows how far that route goes. Kohakutou starts about as fast as plain Ruby
+without Bundler, so packing adds no real cost at launch, but it isn't faster than that. Its costs are a
+compiler at packaging time and a long Ruby image build. Only traveling-ruby passes on the broker without a compiler, by shipping a
 directory instead of a file.
 
 ![Download size and start time for each packager](sizes.svg)
@@ -29,6 +31,7 @@ image, or on Alpine for `truby-musl`, with no compiler or Ruby.
 | **Tebako v1** (0.15.9) | 4.0.6 | 39 of 39 | 45.7 | 23.7 | 1 | 1303 ms | 125 ms | 261 MB | 12 MB | No |
 | **Tebako v2** (2.8.68) | 4.0.5 | 39 of 39 | 93.9 | 76.4 | 1 | 2474 ms | 512 ms | 256 MB | 228 MB | No |
 | **Kompo** (a26b516) | 4.0.9 | 39 of 39, on pact_broker 2.119.0 | 40.7 | 32.9 | 1 | 529 ms | 121 ms | 128 MB | None | No |
+| **rubytranspiler** (v0.0.3) | mruby 4.0 | 37 of 39, on pact_broker 2.121.2 | 7.1 | 3.2 | 1 | 314 ms | 46 ms | 42 MB | None | Yes, same file |
 | **CosmoRuby** (via Ocran) | 4.0.6 | Client only: 39 of 39 | Not possible | 20.8 | 1 | | 139 ms | | None | Yes, client only |
 | **ruby-packer** (2023) | 3.2.2 | 11 of 39 | Doesn't start | 71.3 | 1 | | | | 12 MB | Not tried |
 | Plain CRuby, `bundle exec` | 4.0.9 | 39 of 39 | 30.7 + Ruby | 11.9 + Ruby | 4384 and 2104 + Ruby | 724 ms | 179 ms | 109 MB | None | Not tried |
@@ -55,6 +58,7 @@ chart.
 | **Tebako v1** | Yes | `libyaml` | Built with `--runtime=source`, as the prebuilt arm64 runtime failed to extract |
 | **Tebako v2** | For native gems | `libssl3`, `libyaml` | Ruby 4.0.5, the newest it could build without further work; webrick |
 | **Kompo** | Yes, and Rust | Nothing beyond glibc and libffi | Built from its repo with Rust 1.90.0, no lockfile, `force_ruby_platform`; pact_broker 2.119.0 with json and psych held at Ruby's versions; `File.readable?` replaced in the broker |
+| **rubytranspiler** | Yes, in its own CI | Nothing | A port: shims and mruby patches for these two apps, so its release is tested rather than `apps/` |
 | **CosmoRuby** | Only for `gem install` | A shell to start it | rdoc below 8, as rbs can't load |
 
 The checks are in `check.sh`: client runs, the 12-step round trip, 24 features the round trip doesn't
@@ -111,6 +115,15 @@ Ruby start faster. The no-Bundler run also needed the `Gem.loaded_specs` entries
 pages work. Without the one-line replacement, Kompo passes 36 of 39, with the stylesheet, HAL browser and
 asset checks failing.
 
+**A port to mruby is smaller and quicker, and gives up compatibility.** rubytranspiler's
+[release](https://git/you54f/rubytranspiler/releases) compiles the two apps' Ruby to mruby bytecode and
+links one static executable each, so its broker is 7.1 MiB gzipped, restarts in about 310 ms and holds
+42 MB. Each run here failed the same two checks. The pact page shows the raw JSON with "could not be
+parsed to a v1 or v2 Pact", and the CSV export answers 500, as mruby's `StringIO` has no
+`internal_encoding` for the `csv` gem. Both are gaps a shim could close, but every gem an app adds needs
+the same work, and it only covers `pact_broker` and `pact_broker-client`. Its broker listens on loopback
+unless `BROKER_BIND` says otherwise, which `tools/rubytranspiler.sh` sets.
+
 **Not everything here is a fair fight.** Kompo's and Tebako's samples are built around their own usage,
 and each tool got only as much tuning as it took to pass. None had size work comparable to Kohakutou's.
 Kohakutou's build time of 105 seconds also leaves out its Ruby image, which took far longer. Kompo's 107
@@ -154,6 +167,7 @@ Not tested, as each is either a narrower case or no longer maintained:
 ```sh
 tools/truby.sh          # likewise kohakutou, ocran, tebako1, tebako2, kompo, cosmo, rubypacker, cruby
 TOOL=cruby-standalone tools/cruby.sh
+tools/rubytranspiler.sh # downloads its latest release with gt, as it can't package apps/
 tools/rubywasm.sh       # a probe, without the checks
 ./run-all.sh            # repeats the checks one at a time, so timings aren't disturbed
 python3 report.py       # writes results/summary.tsv

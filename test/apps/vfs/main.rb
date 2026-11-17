@@ -8,6 +8,12 @@ require 'tmpdir'
 REAL_TMP = Dir.tmpdir
 $checks = 0; $failed = false
 
+# test/run.sh's no-memfd-no-tmp: a descriptor that has to become a real file, with nowhere to put one.
+if ENV['KOH_VFS_DUP']
+  File.open(DATA_TXT) { |f| f.dup.close }
+  exit
+end
+
 def fail_check(name, why) = ($failed = true; puts("FAIL #{name}: #{why}"))
 
 def t(name)

@@ -126,12 +126,12 @@ if [ -f "$OUT/hello" ]; then
     else FAIL=$((FAIL+1)); row bad-file FAIL - - - "exit $rc: $(head -1 "$TMP/bad.out" | cut -c1-80)"; fi
   fi
 fi
-# Under a sandbox that refuses memfd_create, packed files become unlinked temporary files.
+# Under a sandbox that refuses memfd_create, a packed file that has to be a real one becomes an unlinked temporary file.
 if wanted no-memfd && [ -f "$OUT/vfs" ]; then
   printf '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["memfd_create"],"action":"SCMP_ACT_ERRNO","errnoRet":1}]}' > "$TMP/seccomp.json"
   expect_line no-memfd "$(tail -1 "$K/test/apps/vfs/koh.expect")" --security-opt "seccomp=$TMP/seccomp.json" --tmpfs /tmp:exec "koh-test-vfs$S"
-  # With nowhere for them to go, it says what to do about it.
-  if docker run --rm --platform "$PLATFORM" --security-opt "seccomp=$TMP/seccomp.json" --read-only "koh-test-vfs$S" 2>&1 | grep -q 'Set TMPDIR'; then PASS=$((PASS+1)); row no-memfd-no-tmp ok - - - ""
+  # Reads need no copy, but a descriptor that must become a real file, with nowhere for one to go, says what to do.
+  if docker run --rm --platform "$PLATFORM" --security-opt "seccomp=$TMP/seccomp.json" --read-only -e KOH_VFS_DUP=1 "koh-test-vfs$S" 2>&1 | grep -q 'Set TMPDIR'; then PASS=$((PASS+1)); row no-memfd-no-tmp ok - - - ""
   else FAIL=$((FAIL+1)); row no-memfd-no-tmp FAIL - - - "no message about TMPDIR"; fi
 fi
 echo

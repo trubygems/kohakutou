@@ -87,10 +87,11 @@ REAL(off_t, lseek, (int, off_t, int))
 REAL(void *, mmap, (void *, size_t, int, int, int, off_t))
 REAL(int, fcntl, (int, int, ...))
 REAL(int, dup2, (int, int))
+REAL(int, utimensat, (int, const char *, const struct timespec *, int))
 /* A packed file opened for reading is served from memory. Its descriptor is one of "/" too, so whatever doesn't
    come through here fails (EISDIR, ENODEV) rather than reading something else, and read, pread, readv, lseek and
    mmap are answered from its bytes, loaded at the first of them. What needs the kernel to read it (a dup, which
-   shares the position; a FILE; a copy between descriptors; leaving close-on-exec) makes it a real file first: a
+   shares the position; a FILE; a copy between descriptors; an exec that inherits it) makes it a real file first: a
    read-only copy put in the same descriptor. */
 typedef struct { long long size, pos; char *buf; } MF;
 typedef struct { char *key; dev_t dev; ino_t ino; MF *m; } VF;
@@ -217,9 +218,16 @@ static int write_all(int fd, const char *b, long n) {   /* 0, or the errno */
   return 0;
 }
 /* So that fstat through the descriptor agrees with stat of the path. */
+/* Called with mu held, from making a descriptor real, so it mustn't come back through a wrap: musl's futimens is
+   a call of utimensat, which with --wrap is ours, and takes mu. */
 static void stamp(int fd) {
   struct timespec ts[2] = { { koh_vfs_mtime, 0 }, { koh_vfs_mtime, 0 } };
-  __real_futimens(fd, ts); __real_fchmod(fd, 0444);
+#ifdef __APPLE__
+  __real_futimens(fd, ts);
+#else
+  __real_utimensat(fd, 0, ts, 0);
+#endif
+  __real_fchmod(fd, 0444);
 }
 static int ro_copy(const char *b, long n, int cloexec) {
   int fd, e;

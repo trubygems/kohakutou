@@ -203,19 +203,48 @@ static HANDLE cached(const char *key, long long sz) {
   return REAL(CreateFileW)(path, GENERIC_READ, sh, 0, OPEN_EXISTING, 0, 0);
 }
 
+/* The last few temp files, each held open by a handle of its own so that opening it again, as Ruby does a file it
+   requires (once to check it, once to read it), opens the same file rather than writing another. One that drops
+   out goes once its other handles close. */
+#define KEEP 16
+static struct { char *key; HANDLE h; wchar_t *path; } keep[KEEP];
+static int keep_at; static SRWLOCK keepmu = SRWLOCK_INIT;
+extern BOOL (WINAPI *__real___imp_CloseHandle)(HANDLE);
+#define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+static HANDLE kept(const char *key) {
+  HANDLE h = INVALID_HANDLE_VALUE;
+  AcquireSRWLockShared(&keepmu);
+  for (int i = 0; i < KEEP; i++)
+    if (keep[i].key && !strcmp(keep[i].key, key)) { h = REAL(CreateFileW)(keep[i].path, GENERIC_READ, SHARE_ALL, 0, OPEN_EXISTING, 0, 0); break; }
+  ReleaseSRWLockShared(&keepmu);
+  return h;
+}
+static void keep_add(const char *key, const wchar_t *path, HANDLE h) {
+  HANDLE k; char *kc = strdup(key); wchar_t *pc = _wcsdup(path);
+  if (!kc || !pc || !DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &k, 0, FALSE, DUPLICATE_SAME_ACCESS)) { free(kc); free(pc); return; }
+  AcquireSRWLockExclusive(&keepmu);
+  int i = keep_at; keep_at = (keep_at + 1) % KEEP;
+  HANDLE old = keep[i].h; char *ok = keep[i].key; wchar_t *op = keep[i].path;
+  keep[i].key = kc; keep[i].path = pc; keep[i].h = k;
+  ReleaseSRWLockExclusive(&keepmu);
+  if (ok) { REAL(CloseHandle)(old); free(ok); free(op); }
+}
+
 /* Copies a db file to a temp file that vanishes when the last handle closes, or opens its KOH_CACHE copy. */
 static HANDLE extract(const char *key, long long sz) {
   static LONG seq; wchar_t dir[MAX], path[MAX];
   if (trace) fprintf(stderr, "VFSOPEN %s\n", key);
   if (cache_n) { HANDLE h = cached(key, sz); if (h != INVALID_HANDLE_VALUE) return h; }
+  HANDLE h = kept(key);
+  if (h != INVALID_HANDLE_VALUE) return h;
   DWORD n = GetTempPathW(MAX, dir);
   if (!n) return INVALID_HANDLE_VALUE;
   swprintf(path, MAX, L"%lskoh-%lu-%ld.tmp", dir, GetCurrentProcessId(), InterlockedIncrement(&seq));
-  HANDLE h = REAL(CreateFileW)(path, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                               0, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, 0);
+  h = REAL(CreateFileW)(path, GENERIC_READ | GENERIC_WRITE | DELETE, SHARE_ALL, 0, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, 0);
   if (h == INVALID_HANDLE_VALUE) return h;
   if (!fill(h, key, sz)) { CloseHandle(h); SetLastError(ERROR_READ_FAULT); return INVALID_HANDLE_VALUE; }
   SetFilePointer(h, 0, 0, FILE_BEGIN);
+  keep_add(key, path, h);
   return h;
 }
 

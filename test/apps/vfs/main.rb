@@ -62,6 +62,13 @@ t('copy to a real file') do
   IO.copy_stream(DATA_TXT, "#{REAL_TMP}/koh-vfs-copy")
   File.read("#{REAL_TMP}/koh-vfs-copy") == "hello\n"
 end
+t('a duplicate reads on from the same place') { File.open(DATA_TXT, 'rb') { |f| f.read(1); f.dup.read } == "ello\n" }
+t('pread leaves the position') { File.open(DATA_TXT, 'rb') { |f| f.sysseek(1); f.pread(2, 2) == 'll' && f.sysread(2) == 'el' } }
+t('reading in pieces') { File.open(DATA_TXT, 'rb') { |f| Array.new(3) { f.sysread(2) } } == ['he', 'll', "o\n"] }
+t('writing through the descriptor is refused') do
+  File.open(DATA_TXT) { |f| refused { IO.for_fd(f.fileno, 'w', autoclose: false).syswrite('x') } }
+end
+t('a lock on a packed file') { File.open(DATA_TXT) { |f| f.flock(File::LOCK_SH) && f.read == "hello\n" } }
 t('a space and a non-ASCII name') { File.read("#{ROOT}/data/with space/café.txt") == "cafe\n" }
 
 # Directories
@@ -223,6 +230,13 @@ t('no fd leak') do
 end
 
 # Processes
+t('a child reads a packed file as its stdin') { !File.exist?('/bin/cat') || IO.popen(['/bin/cat'], in: DATA_TXT, &:read) == "hello\n" }
+t('a child inherits a packed file left open') do
+  !File.exist?('/bin/cat') || File.open(DATA_TXT) do |f|
+    f.close_on_exec = false
+    IO.popen(['/bin/cat', "/dev/fd/#{f.fileno}"], f.fileno => f.fileno, &:read) == "hello\n"
+  end
+end
 if WINDOWS
   # Windows has no exec bit, and a child's cwd is the real one, so these check the NTFS habits instead.
   t('paths ignore case') { File.read(DATA_TXT.upcase) == File.read(DATA_TXT) }

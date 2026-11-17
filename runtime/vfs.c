@@ -21,13 +21,17 @@
 #include <spawn.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/uio.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #include <zlib.h>
 #ifndef __APPLE__
 #include <sys/vfs.h>
+#include <sys/sendfile.h>
 #include <sys/sysmacros.h>
 #endif
 #ifdef __APPLE__
+#include <copyfile.h>
 #include <dlfcn.h>
 #include <sys/attr.h>
 #include <sys/vnode.h>
@@ -79,13 +83,33 @@ REAL(int, futimens, (int, const struct timespec *))
    read (EISDIR) right with nothing here involved, and this table says which packed directory each one
    stands for. The device and inode catch an entry left behind by a close that didn't come through here. */
 REAL(int, fstat, (int, struct stat *))
-typedef struct { char *key; dev_t dev; ino_t ino; } VF;
-static VF *vf; static int vf_cap, vf_live;
+REAL(off_t, lseek, (int, off_t, int))
+REAL(void *, mmap, (void *, size_t, int, int, int, off_t))
+REAL(int, fcntl, (int, int, ...))
+REAL(int, dup2, (int, int))
+/* A packed file opened for reading is served from memory. Its descriptor is one of "/" too, so whatever doesn't
+   come through here fails (EISDIR, ENODEV) rather than reading something else, and read, pread, readv, lseek and
+   mmap are answered from its bytes, loaded at the first of them. What needs the kernel to read it (a dup, which
+   shares the position; a FILE; a copy between descriptors; leaving close-on-exec) makes it a real file first: a
+   read-only copy put in the same descriptor. */
+typedef struct { long long size, pos; char *buf; } MF;
+typedef struct { char *key; dev_t dev; ino_t ino; MF *m; } VF;
+static VF *vf; static int vf_cap, vf_live, mf_live;
+/* A child that vfork made runs in this memory until it execs, so it must leave the table as the parent has it.
+   One from fork has its own copy, and the atfork handler moves this to it. */
+static pid_t koh_pid;
+static int vforked(void) { return getpid() != koh_pid; }
+static void mf_free(int fd) {                           /* with mu held */
+  if (!vf[fd].m) return;
+  free(vf[fd].m->buf); free(vf[fd].m); vf[fd].m = 0;
+  __atomic_sub_fetch(&mf_live, 1, __ATOMIC_RELEASE);
+}
 static void vf_drop(int fd) {                           /* with mu held */
-  free(vf[fd].key); vf[fd].key = 0;
+  if (vforked()) return;
+  mf_free(fd); free(vf[fd].key); vf[fd].key = 0;
   __atomic_sub_fetch(&vf_live, 1, __ATOMIC_RELEASE);
 }
-static int vf_add(int fd, const char *key) {
+static int vf_add(int fd, const char *key, MF *m) {
   struct stat s; char *k = strdup(key);
   if (!k || __real_fstat(fd, &s)) { free(k); return -1; }
   pthread_mutex_lock(&mu);
@@ -96,8 +120,9 @@ static int vf_add(int fd, const char *key) {
     memset(g + vf_cap, 0, (n - vf_cap) * sizeof *g); vf = g; vf_cap = n;
   }
   if (vf[fd].key) vf_drop(fd);
-  vf[fd].key = k; vf[fd].dev = s.st_dev; vf[fd].ino = s.st_ino;
+  vf[fd].key = k; vf[fd].dev = s.st_dev; vf[fd].ino = s.st_ino; vf[fd].m = m;
   __atomic_add_fetch(&vf_live, 1, __ATOMIC_RELEASE);
+  if (m) __atomic_add_fetch(&mf_live, 1, __ATOMIC_RELEASE);
   pthread_mutex_unlock(&mu);
   return 0;
 }
@@ -174,71 +199,113 @@ static int virt_at(int dfd, const char *p, char *key) {
   return virt(p, key);
 }
 void koh_vfs_index(void) { build_index(); }
-/* An open packed file is a copy in anonymous memory. A sandbox may refuse memfd_create (seccomp,
-   vm.memfd_noexec), so an unlinked temporary file does the same job. */
+/* An open packed file is a read-only copy in anonymous memory, so a write through one opener can't show
+   through to the next, which may be handed the same copy. A sandbox may refuse memfd_create (seccomp,
+   vm.memfd_noexec), so an unlinked temporary file, opened again read-only before it goes, does the same job. */
 static void no_anon_fd(const char *dir) {
   static int said; int e = errno;
   if (!said++) dprintf(2, "kohakutou: can't open packed files: %s isn't writable. Set TMPDIR to a directory that is.\n", dir);
   errno = e;
 }
-static int anon_fd(int cloexec) {
-  int fd;
+static int write_all(int fd, const char *b, long n) {   /* 0, or the errno */
+  while (n > 0) {
+    ssize_t w = write(fd, b, n);
+    if (w > 0) { b += w; n -= w; }
+    else if (w < 0 && errno == EINTR) continue;
+    else return w < 0 ? errno : EIO;
+  }
+  return 0;
+}
+/* So that fstat through the descriptor agrees with stat of the path. */
+static void stamp(int fd) {
+  struct timespec ts[2] = { { koh_vfs_mtime, 0 }, { koh_vfs_mtime, 0 } };
+  __real_futimens(fd, ts); __real_fchmod(fd, 0444);
+}
+static int ro_copy(const char *b, long n, int cloexec) {
+  int fd, e;
 #ifndef __APPLE__
-  if ((fd = memfd_create("koh", cloexec ? MFD_CLOEXEC : 0)) >= 0) return fd;
+  if ((fd = memfd_create("koh", MFD_ALLOW_SEALING | (cloexec ? MFD_CLOEXEC : 0))) >= 0) {
+    if ((e = write_all(fd, b, n))) { __real_close(fd); errno = e; return -1; }
+    stamp(fd);
+    __real_fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL);
+    __real_lseek(fd, 0, SEEK_SET);
+    return fd;
+  }
 #endif
   char t[PATH_MAX]; const char *d = getenv("TMPDIR"); d = d && *d ? d : "/tmp";
   snprintf(t, sizeof t, "%s/koh.XXXXXX", d);
-  if ((fd = mkostemp(t, cloexec ? O_CLOEXEC : 0)) >= 0) __real_unlink(t); else no_anon_fd(d);
+  int w = mkostemp(t, O_CLOEXEC);
+  if (w < 0) { no_anon_fd(d); return -1; }
+  fd = __real_open(t, O_RDONLY | (cloexec ? O_CLOEXEC : 0));
+  e = fd < 0 ? errno : 0;
+  __real_unlink(t);
+  if (!e) e = write_all(w, b, n);
+  if (!e) stamp(w);
+  __real_close(w);
+  if (e) { if (fd >= 0) __real_close(fd); errno = e; return -1; }
   return fd;
+}
+/* With mu held: the stored bytes of key, size of them once inflated, into dst. 0, or the errno; a damaged file
+   must not read as an empty one. */
+static int load(const char *key, long long size, char *dst) {
+  static sqlite3_stmt *q; int e = EIO;
+  if (!q) sqlite3_prepare_v2(koh_vfs_db, "select contents from files where path=?", -1, &q, 0);
+  sqlite3_bind_text(q, 1, key, -1, SQLITE_STATIC);
+  if (sqlite3_step(q) == SQLITE_ROW) {
+    const void *c = sqlite3_column_blob(q, 0); long long n = sqlite3_column_bytes(q, 0); uLongf ul = size;
+    if (n == size) { if (n) memcpy(dst, c, n); e = 0; }
+    else if (uncompress((Bytef *)dst, &ul, (const Bytef *)c, n) == Z_OK && (long long)ul == size) e = 0;
+  }
+  sqlite3_reset(q);
+  return e;
+}
+/* With mu held: fd's memory, if it's a packed file served from it. The device and inode catch a descriptor closed
+   behind this file's back, though another placeholder would pass; one of those goes through vf_add, which
+   replaces the entry. */
+static MF *mf_at(int fd) {
+  struct stat s;
+  if (fd < 0 || fd >= vf_cap || !vf[fd].m) return 0;
+  if (__real_fstat(fd, &s) || s.st_dev != vf[fd].dev || s.st_ino != vf[fd].ino) { vf_drop(fd); return 0; }
+  return vf[fd].m;
+}
+static int mf_any(void) { return __atomic_load_n(&mf_live, __ATOMIC_ACQUIRE) != 0; }
+/* With mu held: fd's bytes, loaded if they aren't yet. 0 and errno if they can't be. */
+static char *mf_bytes(int fd) {
+  MF *m = vf[fd].m; char *b; int e;
+  if (m->buf) return m->buf;
+  if (!(b = malloc(m->size ? m->size : 1))) { errno = ENOMEM; return 0; }
+  if ((e = load(vf[fd].key, m->size, b))) { free(b); errno = e; return 0; }
+  return m->buf = b;
 }
 static void trace(const char *key, int k) {             /* KOH_TRACE: each packed file touched */
   static int tr = -1;
   if (tr < 0) tr = !!getenv("KOH_TRACE");
   if (tr && k == 1) dprintf(2, "VFSOPEN %s\n", key);
 }
-static int vopen(const char *key, int flags) {
-  long long sz = 0; int k = kind(key, &sz);
+/* real asks for a real copy rather than memory, for a FILE, whose reads the C library makes itself. */
+static int vopen(const char *key, int flags, int real) {
+  long long sz = 0; int k = kind(key, &sz), fd, e = 0;
   if (!k) { errno = missing(key); return -1; }
   trace(key, k);
   if ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC))) { errno = EROFS; return -1; }
   if (k == 1 && (flags & O_DIRECTORY)) { errno = ENOTDIR; return -1; }
-  if (k == 2) {
-    int d = __real_open("/", O_RDONLY | O_DIRECTORY | (flags & O_CLOEXEC));
-    if (d >= 0 && vf_add(d, key)) { __real_close(d); errno = ENOMEM; return -1; }
-    return d;
+  if (k == 2 || !real) {
+    MF *m = 0;
+    if (k == 1 && !(m = calloc(1, sizeof *m))) { errno = ENOMEM; return -1; }
+    if (m) m->size = sz;
+    fd = __real_open("/", O_RDONLY | O_DIRECTORY | (flags & O_CLOEXEC));
+    if (fd < 0) { free(m); return -1; }
+    if (vf_add(fd, key, m)) { free(m); __real_close(fd); errno = ENOMEM; return -1; }
+    return fd;
   }
-  int fd = anon_fd(flags & O_CLOEXEC);
-  if (fd < 0) return -1;
-  /* Only the lookup and a copy of the stored bytes hold the lock; inflating and writing don't. */
-  static sqlite3_stmt *q; int err = EIO, ok = 0; char *c = 0; long n = 0;
-  pthread_mutex_lock(&mu);
-  if (!q) sqlite3_prepare_v2(koh_vfs_db, "select contents from files where path=?", -1, &q, 0);
-  sqlite3_bind_text(q, 1, key, -1, SQLITE_TRANSIENT);
-  if (sqlite3_step(q) == SQLITE_ROW) {
-    n = sqlite3_column_bytes(q, 0);
-    if ((c = malloc(n ? n : 1))) { memcpy(c, sqlite3_column_blob(q, 0), n); ok = 1; } else err = ENOMEM;
-  }
-  sqlite3_reset(q);
-  pthread_mutex_unlock(&mu);
-  const char *b = c; char *u = 0;
-  if (ok && n != sz) {                                  /* stored compressed */
-    uLongf ul = sz; u = malloc(sz ? sz : 1);
-    if (u && uncompress((Bytef *)u, &ul, (const Bytef *)c, n) == Z_OK && (long long)ul == sz) { b = u; n = sz; }
-    else { ok = 0; if (!u) err = ENOMEM; }
-  }
-  while (ok && n > 0) {
-    ssize_t w = write(fd, b, n);
-    if (w > 0) { b += w; n -= w; }
-    else if (w < 0 && errno == EINTR) continue;
-    else { err = w < 0 ? errno : EIO; ok = 0; }
-  }
-  free(u); free(c);
-  if (!ok) { __real_close(fd); errno = err; return -1; }  /* a damaged file must not read as an empty one */
-  /* So that fstat through the descriptor agrees with stat of the path. */
-  struct timespec ts[2] = { { koh_vfs_mtime, 0 }, { koh_vfs_mtime, 0 } };
-  __real_futimens(fd, ts); __real_fchmod(fd, 0444);
-  lseek(fd, 0, SEEK_SET);
-  if (vf_add(fd, key)) { __real_close(fd); errno = ENOMEM; return -1; }   /* so fstat says what stat does */
+  char *b = malloc(sz ? sz : 1);
+  if (!b) { errno = ENOMEM; return -1; }
+  pthread_mutex_lock(&mu); e = load(key, sz, b); pthread_mutex_unlock(&mu);
+  fd = e ? -1 : ro_copy(b, sz, flags & O_CLOEXEC);
+  if (fd < 0 && !e) e = errno;
+  free(b);
+  if (fd < 0) { errno = e; return -1; }
+  if (vf_add(fd, key, 0)) { __real_close(fd); errno = ENOMEM; return -1; }   /* so fstat says what stat does */
   return fd;
 }
 static int vstat(const char *key, struct stat *st) {
@@ -257,15 +324,16 @@ static int vstat(const char *key, struct stat *st) {
 /* A fork while another thread holds mu would leave the child's copy locked forever. */
 static void fk_lock(void) { pthread_mutex_lock(&mu); }
 static void fk_unlock(void) { pthread_mutex_unlock(&mu); }
-__attribute__((constructor)) static void vfs_init(void) { pthread_atfork(fk_lock, fk_unlock, fk_unlock); }
+static void fk_child(void) { koh_pid = getpid(); pthread_mutex_unlock(&mu); }
+__attribute__((constructor)) static void vfs_init(void) { koh_pid = getpid(); pthread_atfork(fk_lock, fk_unlock, fk_child); }
 #define K char key[PATH_MAX]
 WRAP(int, open, (const char *p, int fl, ...)) {
   va_list a; va_start(a, fl); int m = (fl & O_CREAT) ? va_arg(a, int) : 0; va_end(a);
-  K; return virt(p, key) ? vopen(key, fl) : __real_open(p, fl, m);
+  K; return virt(p, key) ? vopen(key, fl, 0) : __real_open(p, fl, m);
 }
 WRAP(int, openat, (int d, const char *p, int fl, ...)) {
   va_list a; va_start(a, fl); int m = (fl & O_CREAT) ? va_arg(a, int) : 0; va_end(a);
-  K; return virt_at(d, p, key) ? vopen(key, fl) : __real_openat(d, p, fl, m);
+  K; return virt_at(d, p, key) ? vopen(key, fl, 0) : __real_openat(d, p, fl, m);
 }
 WRAP(int, close, (int fd)) { vf_del(fd); return __real_close(fd); }
 #if defined(__APPLE__) && defined(__x86_64__)
@@ -273,6 +341,179 @@ WRAP(int, close, (int fd)) { vf_del(fd); return __real_close(fd); }
 static int (*__real_close_nocancel)(int);
 int k_close_nocancel(int fd) __asm__("_close$NOCANCEL");
 int k_close_nocancel(int fd) { vf_del(fd); return __real_close_nocancel(fd); }
+#endif
+/* Reads from memory. NOT_OURS sends a call on to the real one. */
+#define NOT_OURS (-2)
+static ssize_t mf_read(int fd, void *b, size_t n, long long at) {   /* with mu held; at < 0 reads at the position */
+  MF *m = mf_at(fd); char *d;
+  if (!m) return NOT_OURS;
+  if (!(d = mf_bytes(fd))) return -1;
+  long long p = at < 0 ? m->pos : at;
+  if (p >= m->size) return 0;
+  if ((long long)n > m->size - p) n = m->size - p;
+  memcpy(b, d + p, n);
+  if (at < 0) m->pos = p + n;
+  return (ssize_t)n;
+}
+WRAP(ssize_t, read, (int fd, void *b, size_t n)) {
+  if (fd >= 0 && mf_any()) {
+    pthread_mutex_lock(&mu); ssize_t r = mf_read(fd, b, n, -1); pthread_mutex_unlock(&mu);
+    if (r != NOT_OURS) return r;
+  }
+  return __real_read(fd, b, n);
+}
+WRAP(ssize_t, pread, (int fd, void *b, size_t n, off_t at)) {
+  if (fd >= 0 && mf_any()) {
+    pthread_mutex_lock(&mu); ssize_t r = at < 0 ? (mf_at(fd) ? (errno = EINVAL, -1) : NOT_OURS) : mf_read(fd, b, n, at); pthread_mutex_unlock(&mu);
+    if (r != NOT_OURS) return r;
+  }
+  return __real_pread(fd, b, n, at);
+}
+WRAP(ssize_t, readv, (int fd, const struct iovec *v, int c)) {
+  if (fd >= 0 && mf_any()) {
+    ssize_t t = 0, r = NOT_OURS;
+    pthread_mutex_lock(&mu);
+    if (mf_at(fd)) {
+      if (c < 0 || c > IOV_MAX) { errno = EINVAL; r = -1; }
+      else for (int i = 0; i < c; i++) {
+        if ((r = mf_read(fd, v[i].iov_base, v[i].iov_len, -1)) < 0) break;
+        t += r;
+        if ((size_t)r < v[i].iov_len) break;
+      }
+    }
+    pthread_mutex_unlock(&mu);
+    if (r != NOT_OURS) return r < 0 && !t ? -1 : t;
+  }
+  return __real_readv(fd, v, c);
+}
+WRAP(off_t, lseek, (int fd, off_t o, int w)) {
+  if (fd >= 0 && mf_any()) {
+    off_t r = -1; int e = 0;
+    pthread_mutex_lock(&mu);
+    MF *m = mf_at(fd);
+    if (m) {
+      long long b = w == SEEK_SET ? 0 : w == SEEK_CUR ? m->pos : w == SEEK_END ? m->size : -1;
+#ifdef SEEK_DATA
+      if (w == SEEK_DATA || w == SEEK_HOLE) {           /* no holes: data up to the end, then one */
+        if (o < 0 || o >= m->size) e = ENXIO; else r = m->pos = w == SEEK_DATA ? o : m->size;
+      } else
+#endif
+      if (b < 0 || b + o < 0) e = EINVAL; else r = m->pos = b + o;
+    }
+    pthread_mutex_unlock(&mu);
+    if (m) { if (e) errno = e; return r; }
+  }
+  return __real_lseek(fd, o, w);
+}
+/* A private copy in anonymous memory, as a read-only file mapped privately can't be told from one. A shared,
+   writable mapping is refused as it would be for a descriptor opened read-only. */
+static void *mf_map(int fd, void *a, size_t len, int prot, int fl, off_t off) {   /* with mu held */
+  MF *m = vf[fd].m; int e;
+  if ((fl & MAP_SHARED) && (prot & PROT_WRITE)) { errno = EACCES; return MAP_FAILED; }
+  if (off < 0 || off % getpagesize()) { errno = EINVAL; return MAP_FAILED; }
+  char *p = __real_mmap(a, len, PROT_READ | PROT_WRITE, (fl & ~(MAP_SHARED | MAP_PRIVATE)) | MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (p == MAP_FAILED) return p;
+  long long n = off < m->size ? m->size - off : 0;
+  if ((size_t)n > len) n = len;
+  if (n) {
+    /* All of it, as Ruby maps a file it loads: straight in, without keeping a copy. */
+    if (!m->buf && !off && n == m->size) { if ((e = load(vf[fd].key, m->size, p))) goto fail; }
+    else { char *d = mf_bytes(fd); if (!d) { e = errno; goto fail; } memcpy(p, d + off, n); }
+  }
+  if (mprotect(p, len, prot)) { e = errno; goto fail; }
+  return p;
+fail:
+  munmap(p, len); errno = e; return MAP_FAILED;
+}
+WRAP(void *, mmap, (void *a, size_t len, int prot, int fl, int fd, off_t off)) {
+  if (fd >= 0 && mf_any()) {
+    pthread_mutex_lock(&mu);
+    void *r = mf_at(fd) ? mf_map(fd, a, len, prot, fl, off) : 0;
+    pthread_mutex_unlock(&mu);
+    if (r) return r;                                    /* MAP_FAILED isn't 0 */
+  }
+  return __real_mmap(a, len, prot, fl, fd, off);
+}
+/* With mu held: a real copy of fd's bytes, at its position. */
+static int mf_copy(int fd, int cloexec) {
+  char *b = mf_bytes(fd); int c;
+  if (!b || (c = ro_copy(b, vf[fd].m->size, cloexec)) < 0) return -1;
+  __real_lseek(c, vf[fd].m->pos, SEEK_SET);
+  return c;
+}
+/* With mu held: fd, served from memory, made a real file in the same descriptor. A child of vfork has its own
+   descriptors but the parent's memory, so it changes the descriptor and leaves the table alone. 0, or the errno. */
+static int mf_real(int fd) {
+  int fl = __real_fcntl(fd, F_GETFD), c = mf_copy(fd, 1), e = 0; struct stat s;
+  if (c < 0) return errno;
+  if (__real_dup2(c, fd) < 0 || __real_fstat(fd, &s)) e = errno;
+  else {
+    __real_fcntl(fd, F_SETFD, fl);
+    if (!vforked()) { vf[fd].dev = s.st_dev; vf[fd].ino = s.st_ino; mf_free(fd); }
+  }
+  __real_close(c);
+  return e;
+}
+/* For what needs the kernel to read fd. 0, or -1 and errno. */
+static int realfd(int fd) {
+  int e = 0;
+  if (fd < 0 || !mf_any()) return 0;
+  pthread_mutex_lock(&mu);
+  if (mf_at(fd)) e = mf_real(fd);
+  pthread_mutex_unlock(&mu);
+  if (e) { errno = e; return -1; }
+  return 0;
+}
+/* Before an exec, or a spawn, whose program inherits each descriptor without close-on-exec and can read only
+   what the kernel holds. */
+static void mf_inherit(void) {
+  if (!mf_any()) return;
+  pthread_mutex_lock(&mu);
+  for (int fd = 0; fd < vf_cap; fd++)
+    if (vf[fd].m && !(__real_fcntl(fd, F_GETFD) & FD_CLOEXEC) && mf_at(fd)) mf_real(fd);
+  pthread_mutex_unlock(&mu);
+}
+WRAP(int, dup, (int fd)) { return realfd(fd) ? -1 : __real_dup(fd); }
+WRAP(int, dup2, (int fd, int to)) {
+  if (realfd(fd)) return -1;
+  int r = __real_dup2(fd, to);
+  if (r >= 0 && fd != to) vf_del(to);                   /* closed by dup2, which doesn't come through close */
+  return r;
+}
+#ifndef __APPLE__
+WRAP(int, dup3, (int fd, int to, int fl)) {
+  if (realfd(fd)) return -1;
+  int r = __real_dup3(fd, to, fl);
+  if (r >= 0) vf_del(to);
+  return r;
+}
+#endif
+/* Asking about a descriptor or setting its flags leaves it in memory, as an exec makes one real that it would
+   inherit; anything else, a lock or a dup, needs it real now. */
+WRAP(int, fcntl, (int fd, int cmd, ...)) {
+  va_list a; va_start(a, cmd); void *arg = va_arg(a, void *); va_end(a);
+  if (!(cmd == F_GETFD || cmd == F_SETFD || cmd == F_GETFL || cmd == F_SETFL) && realfd(fd)) return -1;
+  return __real_fcntl(fd, cmd, arg);
+}
+WRAP(FILE *, fdopen, (int fd, const char *m)) { return realfd(fd) ? 0 : __real_fdopen(fd, m); }
+#ifdef __APPLE__
+static FILE *(*__real_fdopen_ext)(int, const char *);
+FILE *k_fdopen_ext(int fd, const char *m) __asm__("_fdopen$DARWIN_EXTSN");
+FILE *k_fdopen_ext(int fd, const char *m) { return realfd(fd) ? 0 : __real_fdopen_ext(fd, m); }
+/* IO.copy_stream's ways from one descriptor to another, which the kernel reads. */
+WRAP(int, sendfile, (int fd, int s, off_t o, off_t *n, struct sf_hdtr *h, int fl)) {
+  return realfd(fd) ? -1 : __real_sendfile(fd, s, o, n, h, fl);
+}
+WRAP(int, fcopyfile, (int from, int to, copyfile_state_t st, copyfile_flags_t fl)) {
+  return realfd(from) ? -1 : __real_fcopyfile(from, to, st, fl);
+}
+#else
+WRAP(ssize_t, sendfile, (int out, int in, off_t *o, size_t n)) {
+  return realfd(in) ? -1 : __real_sendfile(out, in, o, n);
+}
+WRAP(ssize_t, copy_file_range, (int in, off_t *io, int out, off_t *oo, size_t n, unsigned fl)) {
+  return realfd(in) ? -1 : __real_copy_file_range(in, io, out, oo, n, fl);
+}
 #endif
 WRAP_I(int, stat, (const char *p, struct stat *s)) { K; return virt(p, key) ? vstat(key, s) : __real_stat(p, s); }
 WRAP_I(int, lstat, (const char *p, struct stat *s)) { K; return virt(p, key) ? vstat(key, s) : __real_lstat(p, s); }
@@ -290,10 +531,10 @@ WRAP(int, faccessat, (int d, const char *p, int m, int f)) { K; return virt_at(d
 WRAP(FILE *, fopen, (const char *p, const char *m)) {
   K; if (!virt(p, key)) return __real_fopen(p, m);
   if (strpbrk(m, "wa+")) { errno = EROFS; return 0; }
-  int fd = vopen(key, O_RDONLY | O_CLOEXEC);
+  int fd = vopen(key, O_RDONLY | O_CLOEXEC, 1);
   if (fd < 0) return 0;
   vf_del(fd);                                           /* fclose won't come through our close */
-  FILE *f = fdopen(fd, m);
+  FILE *f = __real_fdopen(fd, m);
   if (!f) { int e = errno; __real_close(fd); errno = e; }
   return f;
 }
@@ -384,7 +625,7 @@ WRAP_I(DIR *, opendir, (const char *p)) {
   K; if (!virt(p, key)) return __real_opendir(p);
   int k = kind(key, 0);
   if (k != 2) { errno = k ? ENOTDIR : missing(key); return 0; }
-  int fd = vopen(key, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  int fd = vopen(key, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
   if (fd < 0) return 0;
   VD *v = mkvd(key, fd);
   if (!v) { int e = errno; SELF(close)(fd); errno = e; }
@@ -502,20 +743,24 @@ WRAP(int, fchdir, (int fd)) {
 
 /* A packed file has no mode to run with, and stat says so. */
 static int noexec(const char *key) { errno = kind(key, 0) ? EACCES : missing(key); return -1; }
-WRAP(int, execve, (const char *p, char *const a[], char *const e[])) { K; return virt(p, key) ? noexec(key) : __real_execve(p, a, e); }
+WRAP(int, execve, (const char *p, char *const a[], char *const e[])) { K; if (virt(p, key)) return noexec(key); mf_inherit(); return __real_execve(p, a, e); }
+/* Ruby's exec without an environment. libSystem's execv doesn't come back through execve. */
+WRAP(int, execv, (const char *p, char *const a[])) { K; if (virt(p, key)) return noexec(key); mf_inherit(); return __real_execv(p, a); }
 WRAP(int, posix_spawn, (pid_t *pid, const char *p, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *at, char *const a[], char *const e[])) {
   K; if (virt(p, key)) { noexec(key); return errno; }
+  mf_inherit();
   return __real_posix_spawn(pid, p, fa, at, a, e);
 }
 WRAP(int, posix_spawnp, (pid_t *pid, const char *p, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *at, char *const a[], char *const e[])) {
   K; if (strchr(p, '/') && virt(p, key)) { noexec(key); return errno; }   /* no slash: a PATH search */
+  mf_inherit();
   return __real_posix_spawnp(pid, p, fa, at, a, e);
 }
 WRAP(int, creat, (const char *p, mode_t m)) { K; return virt(p, key) ? ro_dest() : __real_creat(p, m); }
 WRAP(int, utimes, (const char *p, const struct timeval *t)) { K; return virt(p, key) ? ro(key) : __real_utimes(p, t); }
 WRAP(FILE *, freopen, (const char *p, const char *m, FILE *f)) {
   K; if (!p || !virt(p, key)) return __real_freopen(p, m, f);
-  int fd = strpbrk(m, "wa+") ? (errno = EROFS, -1) : vopen(key, O_RDONLY | O_CLOEXEC);
+  int fd = strpbrk(m, "wa+") ? (errno = EROFS, -1) : vopen(key, O_RDONLY | O_CLOEXEC, 1);
   if (fd < 0) { int e = errno; fclose(f); errno = e; return 0; }   /* freopen closes the stream when it fails */
   vf_del(fd);
   char d[32]; snprintf(d, sizeof d, "/dev/fd/%d", fd);  /* the stream takes a descriptor of its own */
@@ -632,8 +877,10 @@ __attribute__((constructor(101))) static void vfs_resolve(void) {
   X(closedir) X(dirfd) X(getattrlist) X(fgetattrlist)
   X(mkdir) X(mkdirat) X(mkfifo) X(rmdir) X(unlink) X(unlinkat) X(rename) X(renameat) X(link) X(linkat) X(symlink) X(symlinkat)
   X(chmod) X(fchmodat) X(chown) X(lchown) X(fchownat) X(truncate) X(utimensat) X(fchmod) X(fchown) X(futimens) X(fchdir)
-  X(execve) X(posix_spawn) X(posix_spawnp) X(creat) X(utimes) X(freopen) X(statvfs) X(fstatvfs) X(pathconf) X(fpathconf)
+  X(execve) X(execv) X(posix_spawn) X(posix_spawnp) X(creat) X(utimes) X(freopen) X(statvfs) X(fstatvfs) X(pathconf) X(fpathconf)
+  X(read) X(pread) X(readv) X(lseek) X(mmap) X(dup) X(dup2) X(fcntl) X(fdopen) X(sendfile) X(fcopyfile)
 #undef X
+  *(void **)&__real_fdopen_ext = dlsym(RTLD_NEXT, "fdopen$DARWIN_EXTSN");
   *(void **)&__real_realpath = dlsym(RTLD_NEXT, "realpath$DARWIN_EXTSN");
 #ifdef __x86_64__
   *(void **)&__real_close_nocancel = dlsym(RTLD_NEXT, "close$NOCANCEL");

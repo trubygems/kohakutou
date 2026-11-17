@@ -9,6 +9,7 @@ covered, are listed at the end.
 | Layer | POSIX entry points (Linux and macOS) |
 |---|---|
 | Files | `open`, `openat`, `close`, `stat`, `statx`, `lstat`, `fstatat`, `access`, `faccessat`, `eaccess`, `fopen`, `realpath`, `readlink`, `chdir`, `fchdir`, `getcwd`, `truncate`, `utimensat`, `fchmod`, `fchown`, `futimens` |
+| Descriptors | `read`, `pread`, `readv`, `lseek`, `mmap`, `dup`, `dup2`, `dup3`, `fcntl`, `fdopen`, `sendfile`, `copy_file_range` (Linux), `fcopyfile` (macOS), `execve`, `execv`, `posix_spawn`, `posix_spawnp` |
 | Directories | `opendir`, `fdopendir`, `readdir`, `readdir_r`, `telldir`, `seekdir`, `rewinddir`, `closedir`, `dirfd` |
 | Metadata bits | `getattrlist`, `fgetattrlist` (macOS) |
 | Modification | `mkdir`, `mkdirat`, `mkfifo`, `rmdir`, `unlink`, `unlinkat`, `rename`, `renameat`, `link`, `linkat`, `symlink`, `symlinkat`, `chmod`, `fchmodat`, `chown`, `lchown`, `fchownat` |
@@ -19,8 +20,13 @@ On Windows the same surface is covered through kernel32 imports (`CreateFileW`, 
 
 - Every packed path appears under `/__koh__/` (`C:\__koh__\` on Windows), read-only.
 - An opened packed file differs from a real file only where the operating system cannot tell:
-  - no `mmap` past the database's own pages (use a temp file, already cached),
-  - device and inode come from the backing temp file, not the original,
+  - an `open` of a packed file reads from memory, without a temp file. The descriptor is a placeholder, a
+    directory opened read-only, and `read`, `pread`, `readv`, `lseek` and `fstat` answer for it. A private
+    `mmap` is an anonymous copy. Anything the kernel itself must read through it (a dup, a lock, `sendfile`,
+    a child inheriting it across `exec`) first makes it a real file in the same descriptor: an unlinked,
+    sealed memfd on Linux, an unlinked temp file on macOS,
+  - `fopen`, whose reads the C library makes itself, gets the real file from the start,
+  - device and inode come from the placeholder or the backing file, not the original,
   - modification times come from the binary, for every virtual entry.
 - Directories behave as a normal read-only directory: `telldir`, `seekdir`, `rewinddir`,
   `readdir_r` report positions over the name list exactly as `readdir` does, and seeking
@@ -41,8 +47,9 @@ directory to clear it. `test/windows.sh` runs the vfs app through it twice and p
 
 ## Intentionally not covered
 
-- `mmap` on virtual files is not intercepted separately. Ruby reaches a packed file as a
-  temp file obtained through `open`, which is.
+- `preadv`, `io_uring` and other reads that bypass the wrapped calls see the placeholder, a directory,
+  and fail with `EISDIR`. So does reopening `/proc/self/fd/N` of one, which opens `/`.
+- A shared, writable `mmap` of a packed file is refused with `EACCES`, as for any read-only descriptor.
 - `getdents`/`getdents64` are not wrapped directly; glibc (musl, the MSYS CRT) reaches a
   virtual directory through the wrapped `opendir`/`readdir` pair.
 - `scandir`, `alphasort` and `glob` are library helpers that call the same wrapped

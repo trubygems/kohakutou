@@ -4,15 +4,15 @@ ROOT = File.expand_path('/__koh__/app')
 MAIN = "#{ROOT}/main.rb"
 DATA_TXT = "#{ROOT}/data/hello.txt"
 WINDOWS = RUBY_PLATFORM.match?(/mingw|mswin/)
-require 'tmpdir'
-REAL_TMP = Dir.tmpdir
-$checks = 0; $failed = false
-
-# test/run.sh's no-memfd-no-tmp: a descriptor that has to become a real file, with nowhere to put one.
+# test/run.sh's no-memfd-no-tmp: a descriptor that has to become a real file, with nowhere to put one. Before
+# Dir.tmpdir, which raises when no directory is writable.
 if ENV['KOH_VFS_DUP']
   File.open(DATA_TXT) { |f| f.dup.close }
   exit
 end
+require 'tmpdir'
+REAL_TMP = Dir.tmpdir
+$checks = 0; $failed = false
 
 def fail_check(name, why) = ($failed = true; puts("FAIL #{name}: #{why}"))
 

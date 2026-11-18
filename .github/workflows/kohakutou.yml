@@ -210,7 +210,7 @@ jobs:
           install: make tar patch diffutils perl gzip curl unzip
           # :p is the msystem's prefix, mingw-w64-clang-aarch64- or mingw-w64-clang-x86_64-.
           pacboy: >-
-            ca-certificates:p clang:p lld:p llvm:p openssl:p zlib:p xz:p libyaml:p sqlite3:p libffi:p gmp:p
+            ca-certificates:p clang:p lld:p llvm:p openssl:p zlib:p xz:p libyaml:p sqlite3:p zstd:p libffi:p gmp:p
             pkgconf:p libxml2:p libxslt:p postgresql:p ruby:p
 
       # The Ruby layer key hashes the installed packages, so without the lock MSYS2's drift invalidates layers.
@@ -240,7 +240,7 @@ jobs:
       - name: Unit tests
         run: |
           RUBY="$(cygpath -u "$KOH_WORK")/ruby/bin/ruby"
-          "$RUBY" test/database_test.rb
+          "$RUBY" test/archive_test.rb
           "$RUBY" test/pe_test.rb
           "$RUBY" test/app_test.rb
           "$RUBY" test/prune_test.rb

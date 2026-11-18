@@ -1,12 +1,11 @@
 /* Read-only filesystem view of the code db, at libc level, for Linux and macOS. It catches every
    open/stat/opendir/fopen in Ruby, extensions and OpenSSL, with no Ruby patching: on Linux, a static link
    with --wrap; on macOS, by defining the libc symbols here and finding the real ones with dlsym.
-   These run without the GVL, so they use only sqlite and libc.
+   These run without the GVL, so they use only the archive and libc.
 
    WRAP(ret, name, params) { ... } replaces a libc function, with __real_name as the original.
    Windows has its own, in platform/windows/vfs.c. */
 #define _GNU_SOURCE
-#include <sqlite3.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -174,7 +173,7 @@ static int walk(const char *a) {
 }
 static int virt(const char *p, char *key) {             /* 1 if p lives in the db; key is db path */
   char a[PATH_MAX * 2], n[PATH_MAX], c[PATH_MAX];
-  if (!koh_vfs_db || !p) return 0;
+  if (!arc || !p) return 0;
   if (p[0] == '/') {
     if (!strstr(p, ROOT + 1)) return 0;                 /* most paths are real; ".." can't make the name up */
     snprintf(a, sizeof a, "%s", p);
@@ -199,7 +198,6 @@ static int virt_at(int dfd, const char *p, char *key) {
   }
   return virt(p, key);
 }
-void koh_vfs_index(void) { build_index(); }
 /* An open packed file is a read-only copy in anonymous memory, so a write through one opener can't show
    through to the next, which may be handed the same copy. A sandbox may refuse memfd_create (seccomp,
    vm.memfd_noexec), so an unlinked temporary file, opened again read-only before it goes, does the same job. */
@@ -253,19 +251,10 @@ static int ro_copy(const char *b, long n, int cloexec) {
   if (e) { if (fd >= 0) __real_close(fd); errno = e; return -1; }
   return fd;
 }
-/* With mu held: the stored bytes of key, size of them once inflated, into dst. 0, or the errno; a damaged file
-   must not read as an empty one. */
+/* key's bytes, size of them, into dst: 0, or the errno. Needs no lock. */
 static int load(const char *key, long long size, char *dst) {
-  static sqlite3_stmt *q; int e = EIO;
-  if (!q) sqlite3_prepare_v2(koh_vfs_db, "select contents from files where path=?", -1, &q, 0);
-  sqlite3_bind_text(q, 1, key, -1, SQLITE_STATIC);
-  if (sqlite3_step(q) == SQLITE_ROW) {
-    const void *c = sqlite3_column_blob(q, 0); long long n = sqlite3_column_bytes(q, 0); uLongf ul = size;
-    if (n == size) { if (n) memcpy(dst, c, n); e = 0; }
-    else if (uncompress((Bytef *)dst, &ul, (const Bytef *)c, n) == Z_OK && (long long)ul == size) e = 0;
-  }
-  sqlite3_reset(q);
-  return e;
+  E *e = slot(key);
+  return e->p && e->k == 1 && e->size == size ? unpack(e, dst) : EIO;
 }
 /* With mu held: fd's memory, if it's a packed file served from it. The device and inode catch a descriptor closed
    behind this file's back, though another placeholder would pass; one of those goes through vf_add, which
@@ -281,6 +270,8 @@ static int mf_any(void) { return __atomic_load_n(&mf_live, __ATOMIC_ACQUIRE) != 
 static char *mf_bytes(int fd) {
   MF *m = vf[fd].m; char *b; int e;
   if (m->buf) return m->buf;
+  E *x = slot(vf[fd].key);   /* stored as it is, so read where it lies, which nothing writes through */
+  if (x->p && x->k == 1 && x->stored == x->size && x->size == m->size) return (char *)x->data;
   if (!(b = malloc(m->size ? m->size : 1))) { errno = ENOMEM; return 0; }
   if ((e = load(vf[fd].key, m->size, b))) { free(b); errno = e; return 0; }
   return m->buf = b;
@@ -308,7 +299,7 @@ static int vopen(const char *key, int flags, int real) {
   }
   char *b = malloc(sz ? sz : 1);
   if (!b) { errno = ENOMEM; return -1; }
-  pthread_mutex_lock(&mu); e = load(key, sz, b); pthread_mutex_unlock(&mu);
+  e = load(key, sz, b);
   fd = e ? -1 : ro_copy(b, sz, flags & O_CLOEXEC);
   if (fd < 0 && !e) e = errno;
   free(b);

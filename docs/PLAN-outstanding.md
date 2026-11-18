@@ -48,4 +48,5 @@ and the final link are three different mechanisms, not duplication. Leave them i
 ## What this plan deliberately leaves alone
 
 - `platform/linux/build.sh` `KOH_MIN` moves into `koh exts` only for the ext list; the transcoder `sed` stays.
-- The REVIEW.md spikes (flat archive, zstd, ISeqs). None is blocked by, or blocks, the above.
+- The REVIEW.md ISeq spike. It isn't blocked by, and doesn't block, the above. The flat archive and zstd spikes
+  are done.

@@ -5,7 +5,7 @@ export PATH=/opt/ruby/bin:$PATH
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 GI="gem install --no-document --install-dir /gems --platform ruby"
-# The VFS links libsqlite3, so the sqlite3 gem must share it rather than vendor a second copy.
+# Against the system SQLite, which builds faster than the gem's own copy.
 [ -d /gems/gems/sqlite3-2.10.2 ] || $GI sqlite3 -v 2.10.2 -- --enable-system-libraries
 # --disable-clean keeps nokogiri's static libxml2 and libxslt for our link.
 ls /gems/gems/nokogiri-*/ports/*/libxml2/*/lib/libxml2.a >/dev/null 2>&1 || $GI --force nokogiri -v 1.19.7 -- --disable-clean

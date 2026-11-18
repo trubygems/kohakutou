@@ -4,7 +4,7 @@ Gem::Specification.new do |s|
   s.name = 'kohakutou'
   s.version = Kohakutou::VERSION
   s.summary = 'Ship a Ruby app as one fully static binary'
-  s.description = 'Packs stdlib, gems and an app into a SQLite database, which a static Ruby runtime serves as a filesystem.'
+  s.description = 'Packs stdlib, gems and an app into a flat archive, which a static Ruby runtime serves as a filesystem.'
   s.authors = ['Yousaf Nabi']
   s.license = 'MIT'
   s.homepage = 'https://git/you54f/kohakutou'

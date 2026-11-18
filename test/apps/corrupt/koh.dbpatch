@@ -1,0 +1,6 @@
+# Damages data.txt inside the archive and leaves the checksum as it was. usage: ruby -I lib koh.dbpatch ARCHIVE
+require 'kohakutou/version'
+require 'kohakutou/archive'
+r = Kohakutou::Archive::Reader.new(ARGV[0])
+e = r['app/data.txt'] or abort 'no app/data.txt in the archive'
+r.patch(e.offset, "\0" * [e.stored, 1].max, crc: false)

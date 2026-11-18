@@ -2,13 +2,12 @@ require 'rbconfig'
 require 'find'
 require 'fileutils'
 require 'rubygems'
-require 'zlib'
 require_relative 'version'
-require_relative 'database'
+require_relative 'archive'
 require_relative 'join'
 
 module Kohakutou
-  # Packs stdlib, an app's gems and the app into a SQLite database, which the runtime serves as a filesystem.
+  # Packs stdlib, an app's gems and the app into an archive (archive.rb), which the runtime serves as a filesystem.
   class Packer
     RUNTIME = File.expand_path('../../runtime', __dir__)
     # Native libraries too: the runtime links extensions statically and won't dlopen from the pack, so a Ruby's own
@@ -37,7 +36,8 @@ module Kohakutou
     # skip_file:: gems whose stdlib copy stays, one a line. A build writes it when a gem's extension can't be linked.
     # skip_ext::  more file extensions to leave out, as a platform's native libraries differ.
     # trim::      leave out docs, source maps and other files gems don't run.
-    # compress::  deflate each packed file.
+    # compress::  compress each packed file: zstd with a dictionary trained on them all, or deflate without a zstd
+    #             command (KOH_ZSTD).
     # ca_file::   a CA bundle to pack, for a machine without one.
     # debug::     make the binary run the Ruby in KOH_DEBUG_EVAL and exit, for experiments. Never on by
     #             default: a shipped binary shouldn't run code from its environment.
@@ -190,8 +190,8 @@ module Kohakutou
         boot = debug
       end
       @files['__boot.rb'] = boot
-      # The Ruby whose stdlib this is, which join checks against the runtime's. Too short to deflate, so join can find
-      # it in the db's bytes.
+      # The Ruby whose stdlib this is, which join checks against the runtime's. Never compressed (write_db), so join
+      # can find it in the archive's bytes.
       version = "#{@out}.ruby"
       File.write(version, "#{Join::RUBY_MARK}#{RUBY_VERSION}\n")
       @files['__ruby_version'] = version
@@ -224,16 +224,9 @@ module Kohakutou
       end
     end
 
+    # __ruby_version stays as it is, for Join.check_ruby to find in the binary.
     def write_db
-      rows = @files.map { |path, file| [path, File.size(file), -> { contents(file) }] }
-      Database.write(@out, rows, user_version: DB_FORMAT)
-    end
-
-    def contents(file)
-      data = File.binread(file)
-      return data unless @compress && !data.empty?
-      z = Zlib.deflate(data, 9)
-      z.bytesize < data.bytesize ? z : data
+      Archive.write(@out, @files.to_a, format: DB_FORMAT, codec: @compress ? :zstd : :none, raw: ['__ruby_version'])
     end
   end
 end

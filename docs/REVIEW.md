@@ -38,17 +38,15 @@ From a full read of `rosetta` after every row went green, since merged to `main`
 
 ## Spikes, in suggested order
 
-1. Flat archive instead of SQLite: sorted index plus page-aligned blobs, no libsqlite3, no global mutex.
-   Assessed: since `runtime/vfs-index.h`, the only SQL after start is `select contents where path=?`, at 1.4 µs
-   warm against 188 µs for the whole open on macOS, so speed isn't the case for it. Size is: libsqlite3 is
-   1.35 MB of the 27.3 MB x86-64 Rails binary, saved only by apps that don't use the `sqlite3` gem themselves.
-   `database.rb` already writes the pages by hand, so the writer is small; the reader would hand out pointers into
-   the mapping, dropping the copy under the lock.
-2. zstd with a shared dictionary instead of per-file deflate. Assessed on the Rails database (3762 files, 20.2 MB
-   raw): deflate stores 5.59 MB; zstd -19 per file 5.30 MB; with a 110 KB trained dictionary 4.37 MB, 22% less;
-   one solid frame 3.23 MB, but that loses random access. zstd decodes at about 1 GB/s, so inflating the whole
-   database drops from 39 ms to about 19 ms. Worth it with spike 1, as both change the format; not alone, for about
-   1 MB and libzstd's decoder to link.
+1. Done: a flat archive instead of SQLite (`lib/kohakutou/archive.rb`): a sorted index, the paths, then each file's
+   bytes, unaligned, read in place from the mapping with no lock. libsqlite3 is now linked only when an app's
+   `sqlite3` gem brings it, which may also vendor its own copy now. The SQLite database's overflow pages had cost a
+   third of its size; on macOS arm64 the same apps pack 45% smaller (sinatra 3.83 to 2.06 MB, nokogiri 3.37 to
+   1.86 MB, tls 3.04 to 1.72 MB), and deflate alone gets most of that.
+2. Done: zstd -19 with a 110 KB dictionary trained on the files being packed, in place of per-file deflate. The
+   packer runs the `zstd` command (`KOH_ZSTD`) and falls back to deflate without one; runtimes link only the decoder
+   (with no legacy formats on macOS). On macOS arm64 the Rails binary is 1.26 MB smaller than with deflate (22.6
+   against 23.9 MB) and starts in 331 ms against 362. Packing takes about 5 s rather than 0.4 s.
 3. Precompiled ISeqs in the archive (measured 140 to 63 ms on Rails, see SPIKE.md). Assessed: ISeq binaries carry
    Ruby's version, word size and endianness, not the platform, and `load_from_binary` raises on a mismatch, so a
    `load_iseq` hook in `__boot.rb` can fall back to compiling. The packer can only write them when its Ruby is the

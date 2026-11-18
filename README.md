@@ -4,9 +4,10 @@ Ship a Ruby app as one fully static binary. See the [spike report](docs/SPIKE.md
 and what's left to do.
 
 The idea comes from [crate](https://github.com/copiousfreetime/crate): compile Ruby statically, pack the code into a SQLite
-database, and boot from it. Kohakutou differs in how the code is loaded. There is
+database, and boot from it. Kohakutou packs it into a flat archive instead, each file compressed with zstd and a
+dictionary trained on them all, and differs in how the code is loaded. There is
 no custom loader. The binary wraps libc's file calls so that `/__koh__/...` is a
-read-only filesystem backed by the database, so Ruby, C extensions and OpenSSL all
+read-only filesystem backed by the archive, so Ruby, C extensions and OpenSSL all
 see ordinary files.
 
 - `exe/koh`, `lib/kohakutou/`: packs stdlib, gems and app into the database, and joins it to a runtime. Packed onto a

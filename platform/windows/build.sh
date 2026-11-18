@@ -58,10 +58,6 @@ build_app() {
       d=$(dirname $conf)
       if [ ! -f "$d/Makefile" ]; then echo "extconf $g $conf"; ( cd "$d" && ruby extconf.rb ) || { echo "extconf failed: $d"; exit 1; }; fi
       T=$(sed -n 's/^TARGET = //p' $d/Makefile); P=$(sed -n 's#^target_prefix = /\{0,1\}##p' $d/Makefile)
-      # The VFS links libsqlite3; a gem vendoring its own would put a second copy, and second symbols, in the binary.
-      if [ "$T" = sqlite3_native ] && ! grep -q '^LIBS = .*-lsqlite3' $d/Makefile; then
-        echo "$g builds its own SQLite. Install it with -- --enable-system-libraries so it shares the runtime's."; exit 1
-      fi
       [ -n "$T" ] || { echo "no native code on Windows: $g"; continue; }  # nio4r has a pure Ruby engine and a dummy Makefile
       if [ "$T" = prism ]; then echo "stdlib keeps: $g"; echo "$g" >> $W/$name.skip; continue; fi
       drop_stdlib_ext "${P:+$P/}$T"
@@ -116,12 +112,12 @@ build_app() {
   fi
   $CC -O2 -static -fuse-ld=lld $WRAPS $DLWRAP -Wl,--gc-sections -s -o $W/$name.linked.exe \
     -L$KOH_DEPS_W/lib $W/vfs.o $DLOBJ $W/extinit.o $W/stub.o ${RENAMED:-$ALLA $EXTA enc/libenc.a enc/libtrans.a enc/encinit.o $LIBRUBY} -Wl,--start-group $GEMLIBS -Wl,--end-group $DLLIBS \
-    -lssl -lcrypto -lyaml -lz -lsqlite3 -lffi -lgmp -liconv -llzma $(ruby -e 'print RbConfig::CONFIG["LIBS"]') -lcrypt32 -lws2_32 -luser32 -ladvapi32 -lm
+    -lssl -lcrypto -lyaml -lzstd -lz -lffi -lgmp -liconv -llzma $(ruby -e 'print RbConfig::CONFIG["LIBS"]') -lcrypt32 -lws2_32 -luser32 -ladvapi32 -lm
   if [ "${KOH_RUNTIME_ONLY-0}" = 1 ]; then
     cp $W/$name.linked.exe $M/out/$name.exe
   else
     $PACK pack --gems $M/gems --app $app --out $W/$name.db --skip-file $W/$name.skip $PACK_OPTS
-    if [ -f "$app/koh.dbsql" ]; then sqlite3 "$W/$name.db" < "$app/koh.dbsql"; fi
+    if [ -f "$app/koh.dbpatch" ]; then ruby -I"$K/lib" "$app/koh.dbpatch" "$W/$name.db"; fi
     $PACK join $W/$name.linked.exe $W/$name.db $M/out/$name.exe
   fi
   ls -la $M/out/$name.exe; ldd $M/out/$name.exe

@@ -85,7 +85,7 @@ unit() {
   else FAIL=$((FAIL+1)); row "$1" FAIL - - - "see $OUT/$1.log"; tail -20 "$OUT/$1.log" 2>/dev/null | cut -c1-200; fi
 }
 if [ -z "$ONLY" ]; then
-  unit database "the writer against real SQLite"
+  unit archive "the archive writer, read back"
   unit macho "the Mach-O rewriter on a made-up binary"
   unit pe "the PE rewriter on a made-up binary"
   unit app "reading Gemfile.lock and koh.yml"

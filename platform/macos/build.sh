@@ -72,10 +72,6 @@ build_app() {
       d=$(dirname $conf)
       [ -f $d/Makefile ] || ( cd $d && ruby extconf.rb >/dev/null )
       T=$(sed -n 's/^TARGET = //p' $d/Makefile); P=$(sed -n 's#^target_prefix = /\{0,1\}##p' $d/Makefile)
-      # The VFS links libsqlite3; a gem vendoring its own would put a second copy, and second symbols, in the binary.
-      if [ "$T" = sqlite3_native ] && ! grep -q '^LIBS = .*-lsqlite3' $d/Makefile; then
-        echo "$g builds its own SQLite. Install it with -- --enable-system-libraries so it shares the runtime's."; exit 1
-      fi
       if [ "$T" = prism ]; then echo "stdlib keeps: $g"; echo "$g" >> $W/$name.skip; continue; fi
       drop_stdlib_ext "${P:+$P/}$T"
       LIB=$(echo "${P:+$P/}$T" | tr / _)
@@ -118,14 +114,14 @@ build_app() {
     DLLIBS="$W/$name.static.o -liconv -lc++ -framework Security -framework SystemConfiguration -framework IOKit"
   fi
   if [ "${KOH_RUNTIME_ONLY-0}" = 1 ]; then
-    ruby -r zlib -e 'd = "\0" * 16384; crc = Zlib.crc32(d[0, 68]); crc = Zlib.crc32(d[72, 16384 - 72], crc); d[68, 4] = [crc].pack("N"); File.binwrite(ARGV[0], d)' "$W/$name.db"
+    ruby -e 'File.binwrite(ARGV[0], "\0" * 16384)' "$W/$name.db"
   else
     $PACK pack --gems $M/gems --app $app --out $W/$name.db --skip-file $W/$name.skip $PACK_OPTS
-    [ ! -f $app/koh.dbsql ] || sqlite3 $W/$name.db < $app/koh.dbsql  # a test changing what's packed
+    [ ! -f $app/koh.dbpatch ] || ruby -I$K/lib $app/koh.dbpatch $W/$name.db  # a test changing what's packed
   fi
   $CLANG -arch $ARCH -O2 -L$D/lib -Wl,-dead_strip -Wl,-sectcreate,__KOH,__db,$W/$name.db -Wl,-map,$W/$name.map -o $M/out/$name \
     $W/vfs.o $W/extinit.o $W/stub.o $ALLA $EXTA $GEMLIBS $DLLIBS enc/encinit.o enc/libenc.a enc/libtrans.a $(ruby -e 'print RbConfig::CONFIG["LIBRUBY_A"]') \
-    -lssl -lcrypto -lyaml -lz -lsqlite3 $(ruby -e 'print RbConfig::CONFIG["LIBS"]') -lm -lpthread -ldl -lobjc -framework CoreFoundation 2>> $W/$name.link.log \
+    -lssl -lcrypto -lyaml -lzstd -lz $(ruby -e 'print RbConfig::CONFIG["LIBS"]') -lm -lpthread -ldl -lobjc -framework CoreFoundation 2>> $W/$name.link.log \
     || { cat $W/$name.link.log; exit 1; }
   cat $W/$name.link.log
   check_target $name

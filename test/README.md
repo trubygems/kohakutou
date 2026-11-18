@@ -20,7 +20,7 @@ volume took about 2 minutes on Apple silicon, with the Ruby image already built.
 | VFS | `apps/vfs` | 96 checks of what Ruby sees of the packed filesystem |
 | Prebuilt runtime | `inner.sh`, `run.sh` | An app's database on a runtime linked for a different app |
 | The koh binary | `tool.sh`, `run.sh`, `native.sh` | Installing, packaging and refusing with no Ruby or compiler, then running what it made. On Linux in a bare Alpine as an unprivileged user, on macOS under `env -i` |
-| Database writer | `database_test.rb` | The writer against real SQLite, at each size where the file format changes |
+| Archive writer | `archive_test.rb` | The writer, read back with each codec, from empty files to 3 MB ones |
 | Mach-O rewriter | `macho_test.rb` | Replacing the database in a made-up binary and signing it, and refusing what it doesn't know |
 | Pruning | `prune_test.rb` | What `platform/prune-layers.rb` keeps, against a made-up server. Only `native.sh` runs it |
 | PE rewriter | `pe_test.rb` | Adding and replacing the database section in a made-up binary, and refusing what it doesn't know |
@@ -43,7 +43,7 @@ An app is a directory with `main.rb`, `koh.gems`, and either `koh.expect` or `ko
 | `koh.args` | Arguments to run it with |
 | `koh.service` | `docker run` arguments for a service it needs, reached on `127.0.0.1` |
 | `koh.known` | Why it's expected to fail. It's reported as known, and as a failure once it passes |
-| `koh.dbsql` | SQL run on the database after packing, to test a damaged or mismatched one |
+| `koh.dbpatch` | Ruby run on the archive after packing (`ruby -I lib koh.dbpatch ARCHIVE`), to test a damaged or mismatched one |
 | `koh.refuses` | In place of `koh.expect`: text it must print as it refuses to start, exiting 70 |
 | `koh.selfruby` | Lets the binary act as Ruby when it runs itself, see `apps/selfruby` |
 

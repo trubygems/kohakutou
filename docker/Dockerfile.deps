@@ -2,4 +2,4 @@
 # Update the digest below on purpose, not by a tag moving. The packages aren't pinned, so they are
 # fixed by publishing this image, and only change when its key does.
 FROM alpine:3.22@sha256:bfe7ceb9f09ec0566c48fb93356e45a47a00be5a1dd14fa5b909e7709c66b034
-RUN apk add --no-cache build-base linux-headers curl tar xz openssl-dev openssl-libs-static zlib-dev zlib-static yaml-dev yaml-static libffi-dev gmp-dev sqlite sqlite-dev sqlite-static
+RUN apk add --no-cache build-base linux-headers curl tar xz openssl-dev openssl-libs-static zlib-dev zlib-static yaml-dev yaml-static libffi-dev gmp-dev sqlite sqlite-dev sqlite-static zstd zstd-dev zstd-static

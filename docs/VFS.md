@@ -1,7 +1,7 @@
 # VFS promises
 
 What the read-only virtual filesystem that `runtime/vfs.c` and `platform/windows/vfs.c`
-put in front of a packed database guarantees. Gaps that remain, and where they are
+put in front of a packed archive guarantees. Gaps that remain, and where they are
 covered, are listed at the end.
 
 ## What is wrapped

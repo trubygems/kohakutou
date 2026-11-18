@@ -1,7 +1,7 @@
 #!/bin/bash
 # Static Ruby for ./build.sh, in an MSYS2 CLANGARM64 shell, under $KOH_WORK (default ~/koh).
 # For KOH_ARCH see env.sh.
-# Needs: pacman -S --needed mingw-w64-clang-aarch64-{clang,lld,llvm,openssl,zlib,libyaml,sqlite3,libffi,gmp,pkgconf,libxml2,libxslt,ca-certificates} make tar patch diffutils curl
+# Needs: pacman -S --needed mingw-w64-clang-aarch64-{clang,lld,llvm,openssl,zlib,libyaml,sqlite3,zstd,libffi,gmp,pkgconf,libxml2,libxslt,ca-certificates} make tar patch diffutils curl
 #
 # These stop stock Ruby (found on 4.0.9) building like this with LLVM on arm64, patched below:
 # - ruby.exp's rule needs dllwrap, which LLVM doesn't have, and a static link doesn't use the file.

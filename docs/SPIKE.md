@@ -18,8 +18,9 @@ have never been built.
 
 ## What was built
 
-Kohakutou compiles Ruby statically, packs stdlib, gems and app into a SQLite database inside the
-executable, and boots from it. The database idea comes from crate. What's new is how the code gets
+Kohakutou compiles Ruby statically, packs stdlib, gems and app into an archive inside the
+executable, and boots from it. The idea comes from crate, which packs a SQLite database; Kohakutou did too, until
+the flat archive in `lib/kohakutou/archive.rb` replaced it. What's new is how the code gets
 loaded: there's no custom loader. The binary intercepts file calls, so `/__koh__/...` looks like a
 read-only filesystem to Ruby, C extensions and OpenSSL alike.
 
@@ -197,11 +198,16 @@ Parts shared by all three:
   `lib/kohakutou/dltable.rb` generates the table and `runtime/cdl.c` answers `dlopen` and `dlsym` from it, so the
   gem needs no changes. On Windows the same applies to `LoadLibraryExA` and `GetProcAddress`.
 - **A CA bundle is packed** unless `KOH_CA=0`, and `SSL_CERT_FILE` points to it unless already set.
+- **The archive is read in place.** A sorted index, the paths, a zstd dictionary, then each file's bytes
+  (`lib/kohakutou/archive.rb`). The runtime checks its CRC, indexes the paths and decompresses a file only when
+  it's opened, with no lock and no SQLite. The packer runs the `zstd` command to train the dictionary and
+  compress; without one it falls back to deflate, which the runtime reads too. Runtimes link only zstd's decoder.
 
 | Setting | Default | Effect |
 |---|---|---|
 | `KOH_TRIM` | 1 | Leave out docs, source maps and other files gems don't run |
-| `KOH_Z` | 1 | Compress each packed file |
+| `KOH_Z` | 1 | Compress each packed file: zstd with a shared dictionary, or deflate without a `zstd` command |
+| `KOH_ZSTD` | `zstd` | The `zstd` command the packer runs; `0` packs with deflate |
 | `KOH_MIN` | 0 | Drop CJK, EBCDIC, emoji and UTF8-MAC transcoders and rarely used stdlib exts |
 | `KOH_UPX` | 0 | Compress the runtime with UPX |
 | `KOH_CA` | 1 | Pack the build machine's CA bundle |
@@ -426,7 +432,8 @@ In this order. The ideas under 3 and 4 haven't been measured, so each one needs 
 The db format is cheapest to change before anyone has binaries, and the VFS work below touches the
 same code.
 
-- [x] Add a checksum of the contents to the db. Stored in SQLite's `application_id` at byte offset 68;
+- [x] Add a checksum of the contents to the db. Stored in SQLite's `application_id` at byte offset 68 (now in the
+      archive's header);
       Ruby writes it on pack and both runtime and Windows stubs verify it before use. `test/apps/corrupt`
       covers a file cut short; in-place byte changes now fail with a clear message.
 - [x] Close the VFS gaps (`seekdir`, `telldir`, `readdir_r`) on Linux and macOS, and write down what the VFS promises.
@@ -439,7 +446,7 @@ build into layers, publish each to Gitea, and rebuild a layer only when its inpu
 
 | Layer | Holds | Rebuilds when |
 |---|---|---|
-| Dependencies | Toolchain, zlib, yaml, SQLite, OpenSSL | Base image, pinned versions or flags change |
+| Dependencies | Toolchain, zlib, yaml, SQLite (for the `sqlite3` gem), zstd, OpenSSL | Base image, pinned versions or flags change |
 | Ruby | Ruby for one series, platform and arch | The layer below, Ruby's version or our patches change |
 | Runtime | Ruby linked with the VFS, ready to package on | The layer below, `bin`, `lib`, `runtime/` or the build script changes |
 | Gems | Compiled gems, one set for the pact binaries and one for the tests | The Ruby layer or an app's gem list changes |

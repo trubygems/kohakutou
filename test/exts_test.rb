@@ -133,13 +133,13 @@ Dir.mktmpdir do |t|
   check 'Windows reads koh.libs.windows over koh.libs', libs.last(2) == %w[-lpq /d/libw.a] && !libs.include?('-lpgcommon')
   check 'Windows make gets ARCH_FLAG', tools.include?('ARCH_FLAG=')
 
-  # SQLite.
+  # SQLite: the runtime no longer links it, so the gem may bring its own copy or use the system's.
   # Gem::Specification.load caches by path, so each case has its own root.
   gem!(home, 'root-vendored', deps: %w[sqlite3])
   gem!(home, 'root-system', deps: %w[sqlite3-system])
   write("#{app}/koh.gems", "root-vendored\n")
-  err = begin; run['linux']; nil; rescue Kohakutou::Error => e; e.message; end
-  check 'a vendored SQLite is refused', err&.include?('sqlite3-1.0 builds its own SQLite')
+  _, _, said, = run['linux', build: false]
+  check 'a vendored SQLite links', said.include?('static ext: sqlite3_native.so')
   write("#{app}/koh.gems", "root-system\n")
   _, _, said, = run['linux', build: false]
   check 'a system SQLite links', said.include?('static ext: sqlite3_native.so')

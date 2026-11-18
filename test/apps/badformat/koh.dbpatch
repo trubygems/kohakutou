@@ -1,0 +1,4 @@
+# Gives the archive a format this runtime doesn't read. usage: ruby -I lib koh.dbpatch ARCHIVE
+require 'kohakutou/version'
+require 'kohakutou/archive'
+Kohakutou::Archive::Reader.new(ARGV[0]).patch(8, [999].pack('L<'))

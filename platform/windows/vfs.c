@@ -9,7 +9,6 @@
    never reach an API that isn't wrapped here, and Ruby's stat and opendir paths don't. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <sqlite3.h>
 #include <zlib.h>
 #include <ctype.h>
 #include <errno.h>
@@ -65,7 +64,7 @@ static int reserved(const char *s) {
 /* 1 if p lives in the db; key is its db path. "C:\__koh__\x", "/__koh__/x" and "\\?\C:\__koh__\x" are all the same file. */
 static int virt(const wchar_t *w, char *key) {
   char u[MAX], a[MAX * 2], n[MAX], c[MAX];
-  if (!koh_vfs_db || !w) return 0;
+  if (!arc || !w) return 0;
   int cw = cwd_get(c);
   if (!cw && !has_root(w)) return 0;   /* the common case, kept cheap */
   if (!WideCharToMultiByte(CP_UTF8, 0, w, -1, u, sizeof u, 0, 0)) return 0;
@@ -90,7 +89,6 @@ void koh_vfs_index(void) {
   InitializeCriticalSection(&mu);
   trace = !!getenv("KOH_TRACE");
   if (GetModuleFileNameW(0, exe, MAX) && GetFileAttributesExW(exe, GetFileExInfoStandard, &d0)) koh_vfs_ft = d0.ftLastWriteTime;
-  build_index();
   cache_init();
 }
 static DWORD attrs(int k) { return k == 2 ? (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY) : FILE_ATTRIBUTE_READONLY; }
@@ -139,27 +137,16 @@ static void fake_free(F *f) {
 }
 
 extern HANDLE (WINAPI *__real___imp_CreateFileW)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
-/* Writes a db file's bytes to h. Only the lookup and a copy of the stored bytes hold the lock; inflating and
-   writing don't. */
+/* Writes a packed file's bytes to h: straight from the archive when it's stored as it is, else through a copy.
+   Needs no lock, as the archive doesn't change. */
 static int fill(HANDLE h, const char *key, long long sz) {
-  static sqlite3_stmt *q;
-  int ok = 0; char *c = 0, *u = 0; long long m = 0;
-  EnterCriticalSection(&mu);
-  if (!q) sqlite3_prepare_v2(koh_vfs_db, "select contents from files where path=?", -1, &q, 0);
-  sqlite3_bind_text(q, 1, key, -1, SQLITE_TRANSIENT);
-  if (sqlite3_step(q) == SQLITE_ROW) {
-    m = sqlite3_column_bytes(q, 0);
-    if ((c = malloc(m ? m : 1))) { memcpy(c, sqlite3_column_blob(q, 0), m); ok = 1; }
-  }
-  sqlite3_reset(q);
-  LeaveCriticalSection(&mu);
-  const char *b = c;
-  if (ok && m != sz) {
-    uLongf ul = (uLongf)sz; u = malloc(sz ? sz : 1);
-    if (u && uncompress((Bytef *)u, &ul, (const Bytef *)c, (uLong)m) == Z_OK && ul == (uLongf)sz) { b = u; m = sz; } else ok = 0;
-  }
-  while (ok && m > 0) { DWORD w; if (!WriteFile(h, b, (DWORD)m, &w, 0) || !w) ok = 0; else { b += w; m -= w; } }
-  free(u); free(c);
+  E *e = slot(key); char *u = 0; const char *b; long long m = sz;
+  int ok = e->p && e->k == 1 && e->size == sz;
+  if (ok && e->stored == sz) b = (const char *)e->data;
+  else if (ok && (u = malloc(sz ? sz : 1)) && !unpack(e, u)) b = u;
+  else ok = 0;
+  while (ok && m > 0) { DWORD w, c = m > 1 << 30 ? 1 << 30 : (DWORD)m; if (!WriteFile(h, b, c, &w, 0) || !w) ok = 0; else { b += w; m -= w; } }
+  free(u);
   SetFileTime(h, &koh_vfs_ft, &koh_vfs_ft, &koh_vfs_ft);
   return ok;
 }
@@ -170,11 +157,10 @@ static int fill(HANDLE h, const char *key, long long sz) {
    packed code on disk. */
 static wchar_t cache[MAX]; static size_t cache_n;
 static void cache_init(void) {
-  const wchar_t *c = _wgetenv(L"KOH_CACHE"); sqlite3_int64 n = 0;
-  const unsigned char *d = c && *c ? sqlite3_serialize(koh_vfs_db, "main", &n, SQLITE_SERIALIZE_NOCOPY) : 0;
-  if (!d || n < 72) return;
-  unsigned long crc = (unsigned long)d[68] << 24 | (unsigned long)d[69] << 16 | (unsigned long)d[70] << 8 | d[71];
-  int w = swprintf(cache, MAX, L"%ls\\koh-%08lx-%llx\\", c, crc, (unsigned long long)n);
+  const wchar_t *c = _wgetenv(L"KOH_CACHE");
+  if (!c || !*c || !arc) return;
+  unsigned long crc = (unsigned long)le(arc + 12, 4);
+  int w = swprintf(cache, MAX, L"%ls\\koh-%08lx-%llx\\", c, crc, arc_n);
   cache_n = w > 0 && w < MAX - 1024 ? (size_t)w : 0;
   for (wchar_t *s = cache; *s; s++) if (*s == L'/') *s = L'\\';
 }

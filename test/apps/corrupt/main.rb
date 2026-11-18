@@ -1,4 +1,4 @@
-# koh.dbsql damages data.txt inside the database. Reading it has to raise, not return nothing.
+# koh.dbpatch damages data.txt inside the archive, which the checksum catches before this runs.
 begin
   puts "read #{File.read('/__koh__/app/data.txt').inspect}"
 rescue SystemCallError => e

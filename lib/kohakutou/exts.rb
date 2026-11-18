@@ -98,10 +98,6 @@ module Kohakutou
         sh!(d, [@ruby, 'extconf.rb'], "extconf failed: #{d}") unless File.file?("#{d}/Makefile")
         mk = Exts.makefile("#{d}/Makefile")
         t, pre = mk['TARGET'].to_s, mk['target_prefix']
-        # The VFS links libsqlite3; a gem vendoring its own would put a second copy, and second symbols, in the binary.
-        if t == 'sqlite3_native' && !mk['LIBS'].to_s.match?(/(\A|\s)-lsqlite3(\s|\z)/)
-          raise Error, "#{g} builds its own SQLite. Install it with -- --enable-system-libraries so it shares the runtime's."
-        end
         # nio4r on Windows has a pure Ruby engine and a dummy Makefile.
         next say("no native code: #{g}") if t.empty?
         # Ruby's own parser is prism: its core is inside libruby, so the gem's copy can't be linked with it.

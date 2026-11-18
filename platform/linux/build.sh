@@ -56,10 +56,6 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
       # gem install left a Makefile configured with this gem's build options, so keep it.
       [ -f $d/Makefile ] || ( cd $d && ruby extconf.rb >/dev/null )
       T=$(sed -n 's/^TARGET = //p' $d/Makefile); P=$(sed -n 's#^target_prefix = /\{0,1\}##p' $d/Makefile)
-      # The VFS links libsqlite3; a gem vendoring its own would put a second copy, and second symbols, in the binary.
-      if [ "$T" = sqlite3_native ] && ! grep -q '^LIBS = .*-lsqlite3' $d/Makefile; then
-        echo "$g builds its own SQLite. Install it with -- --enable-system-libraries so it shares the runtime's."; exit 1
-      fi
       # Ruby's own parser is prism: its core is inside libruby, so the gem's copy can't be linked with it.
       if [ "$T" = prism ]; then echo "stdlib keeps: $g"; echo "$g" >> /w/$1.skip; continue; fi
       drop_stdlib_ext "${P:+$P/}$T"
@@ -115,7 +111,7 @@ link_runtime() {  # sets up /w/$1.runtime and /w/$1.skip for the app at $2
   VFSWRAP=$(nm -g /w/vfs.o | sed -n 's/.* T __wrap_\(.*\)/--wrap=\1/p' | LC_ALL=C sort | paste -sd, -)
   gcc -static -O2 -Wl,$VFSWRAP$DLWRAP -o /w/$1.runtime /w/extinit.o /w/stub.o /w/vfs.o $DLOBJ $ALLA \
     -Wl,--start-group $EXTA $GEMLIBS $DLLIBS -Wl,--end-group $ENCINIT enc/libenc.a enc/libtrans.a libruby-static.a \
-    -lssl -lcrypto -lyaml -lz -lsqlite3 $EXTRA -lpthread -lm
+    -lssl -lcrypto -lyaml -lzstd -lz $EXTRA -lpthread -lm
   strip /w/$1.runtime
   if [ "$KOH_UPX" = 1 ]; then upx -q --best /w/$1.runtime >/dev/null; fi
 }
@@ -141,7 +137,7 @@ for app in /apps/*/; do
   # The runtime layer stops here: it packs nothing.
   [ "$KOH_RUNTIME_ONLY" != 1 ] || continue
   ruby /koh/exe/koh pack --gems /gems --app ${app%/} --out /w/$name.db --skip-file /w/$name.skip $PACK_OPTS
-  [ ! -f $app/koh.dbsql ] || sqlite3 /w/$name.db < $app/koh.dbsql  # a test changing what's packed
+  [ ! -f $app/koh.dbpatch ] || ruby -I/koh/lib $app/koh.dbpatch /w/$name.db  # a test changing what's packed
   ruby /koh/exe/koh join /w/$name.runtime /w/$name.db /out/$name
 done
 [ "$KOH_RUNTIME_ONLY" = 1 ] || ls -la /w/*.runtime /w/*.db /out

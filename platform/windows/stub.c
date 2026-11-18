@@ -2,34 +2,27 @@
    adds the section, so this finds it from the image's headers rather than from a symbol. */
 #include <ruby.h>
 #include <windows.h>
-#include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <zlib.h>
 #include "static_exts.h"
-sqlite3 *koh_vfs_db;
+void koh_vfs_use(const unsigned char *m, unsigned long long n, int verify);
 void koh_vfs_index(void);
 static void die(const char *m){ fprintf(stderr,"kohakutou: %s\n",m); _exit(70); }
 static void open_db(void){
-  sqlite3 *db; unsigned char *base=(unsigned char *)GetModuleHandleW(0), *data=0; long long n=0;
+  unsigned char *base=(unsigned char *)GetModuleHandleW(0), *data=0; long long n=0;
   IMAGE_NT_HEADERS *nt=(IMAGE_NT_HEADERS *)(base+((IMAGE_DOS_HEADER *)base)->e_lfanew);
   IMAGE_SECTION_HEADER *s=IMAGE_FIRST_SECTION(nt);
   for(int i=0;i<nt->FileHeader.NumberOfSections;i++)
     if(!memcmp(s[i].Name,".kohdb\0",8)){ data=base+s[i].VirtualAddress; n=s[i].Misc.VirtualSize; }
-  if(n<72) die("no code db section");
+  if(n<64) die("no code db section");
   /* An Authenticode signature covers the section, so where Windows checks it at launch (WDAC, Smart App Control) the
      CRC repeats that work, touching every page at start. KOH_VERIFY=0 skips it, as on Apple silicon. Windows doesn't
-     check a signature on every launch otherwise, so the CRC is on by default. */
+     check a signature on every launch otherwise, so the CRC is on by default. The section may be padded past the
+     archive's end; the archive's header says where it stops. */
   const char *verify = getenv("KOH_VERIFY");
-  if (!(verify && !strcmp(verify, "0")))
-  { unsigned long expected = (unsigned long)data[68] << 24 | (unsigned long)data[69] << 16 | (unsigned long)data[70] << 8 | (unsigned long)data[71];
-    unsigned long got = crc32(0, data, 68);
-    got = crc32(got, data + 72, n - 72);
-    if(got != expected) die("the packed database is damaged: its checksum doesn't match"); }
-  if(sqlite3_open_v2(":memory:",&db,SQLITE_OPEN_READWRITE,0)) die("sqlite open");
-  if(sqlite3_deserialize(db,"main",data,n,n,SQLITE_DESERIALIZE_READONLY)) die("deserialize");
-  koh_vfs_db=db; koh_vfs_index();
+  koh_vfs_use(data, (unsigned long long)n, !(verify && !strcmp(verify, "0")));
+  koh_vfs_index();
 }
 int koh_vfs_has(const char *key);
 /* Whether a and b are one file, however each is spelled: case, short names, \\?\ or links. */

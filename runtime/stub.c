@@ -1,9 +1,8 @@
-/* Ruby + the SQLite code db, for Linux and macOS. Ruby sees the db as a read-only filesystem at /__koh__.
+/* Ruby + the packed code, for Linux and macOS. Ruby sees the db as a read-only filesystem at /__koh__.
    On Linux the db is appended to the executable; on macOS it's a __KOH,__db Mach-O section, so the signature
    covers it. Windows has its own, in platform/windows/stub.c. */
 #define _GNU_SOURCE
 #include <ruby.h>
-#include <sqlite3.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/stat.h>
@@ -12,7 +11,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
-#include <zlib.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
@@ -22,30 +20,21 @@
 #include <sys/mman.h>
 #endif
 #include "static_exts.h"
-sqlite3 *koh_vfs_db; time_t koh_vfs_mtime;
-void koh_vfs_index(void);
+time_t koh_vfs_mtime;
+void koh_vfs_use(const unsigned char *m, unsigned long long n, int verify);
 int koh_vfs_has(const char *key);
 static char self[PATH_MAX];
 static void die(const char *m){ fprintf(stderr,"kohakutou: %s\n",m); _exit(70); }
 static void use_db(unsigned char *m,unsigned long long n,time_t mtime){
-  sqlite3 *db; unsigned long expected, got;
-  if(n < 72) die("no code db");
-  expected = (unsigned long)m[68] << 24 | (unsigned long)m[69] << 16 | (unsigned long)m[70] << 8 | (unsigned long)m[71];
-  /* The code signature on Apple silicon covers the section, but only from when it was signed: a database damaged
+  int verify=1;
+  /* The code signature on Apple silicon covers the section, but only from when it was signed: an archive damaged
      before that is signed as it is, so the CRC runs there too. It touches every page at start, and KOH_VERIFY=0
      skips it where the signature is checked anyway. */
 #if defined(__APPLE__) && defined(__arm64__)
-  const char *verify = getenv("KOH_VERIFY");
-  if (!(verify && !strcmp(verify, "0")))
+  const char *v = getenv("KOH_VERIFY");
+  verify = !(v && !strcmp(v, "0"));
 #endif
-  {
-    got = crc32(0, m, 68);
-    got = crc32(got, m + 72, n - 72);
-    if (got != expected) die("the packed database is damaged: its checksum doesn't match");
-  }
-  if(sqlite3_open_v2(":memory:",&db,SQLITE_OPEN_READWRITE,0)) die("sqlite open");
-  if(sqlite3_deserialize(db,"main",m,n,n,SQLITE_DESERIALIZE_READONLY)) die("deserialize");
-  koh_vfs_mtime=mtime; koh_vfs_db=db; koh_vfs_index();
+  koh_vfs_mtime=mtime; koh_vfs_use(m,n,verify);
 }
 #ifdef __APPLE__
 static void open_db(const char *argv0){

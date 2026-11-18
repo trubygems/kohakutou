@@ -45,11 +45,19 @@ unpack yaml
 step yaml ./configure --prefix="$D" --disable-shared --enable-static --build="$(echo "$ARCH" | sed s/arm64/aarch64/)-apple-darwin"
 step yaml make -j"$J" install
 
-# The same features the sqlite3 gem turns on when it builds its own copy. The shell runs a test's koh.dbsql.
+# For the sqlite3 gem, with the same features it turns on when it builds its own copy.
 unpack sqlite-autoconf
 step sqlite ./configure --prefix="$D" --disable-shared --disable-readline \
   CFLAGS="-O2 -DSQLITE_ENABLE_COLUMN_METADATA=1 -DSQLITE_ENABLE_DBSTAT_VTAB=1 -DSQLITE_ENABLE_DBPAGE_VTAB=1 -DSQLITE_ENABLE_FTS5=1 -DSQLITE_USE_URI=1"
 step sqlite make -j"$J" install
+
+# The runtime links only the decoder, which reads what the packer's zstd command wrote, so formats from before 1.0
+# aren't needed. The command goes in $D/bin, which build.sh puts on the PATH for the packer.
+unpack zstd
+step zstd make -j"$J" -C lib libzstd.a ZSTD_LEGACY_SUPPORT=0
+step zstd make -C lib install-static install-includes PREFIX="$D"
+step zstd make -j"$J" -C programs zstd
+mkdir -p "$D/bin"; step zstd install -m 755 programs/zstd "$D/bin/zstd"
 
 # The Mac's own CA bundle is /etc/ssl/cert.pem, so look there and not under the build directory.
 unpack openssl

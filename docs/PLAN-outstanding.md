@@ -1,7 +1,11 @@
-# Outstanding work, 2026-11-15
+# Outstanding work, 2026-11-18
 
 `rosetta` merged to `main` with every row green: Linux and macOS in run 652, Windows in run 661. Stages A0, X, A, B,
 C1 and C2 of the earlier plan are done; their detail is in this file's history and in `docs/REVIEW.md`.
+
+Since then, on `main`: Linux and macOS serve a packed file's reads from memory, with no temp file, and Windows reopens
+the last 16 files it extracted rather than writing them again (`docs/VFS.md`). Green on every row: macOS and Windows in
+run 690, Linux in run 696. `cli` starts in 20.2 ms instead of 31.0 on an arm64 Mac, and `hello` in 6.6 instead of 7.5.
 
 Rules for every change:
 
@@ -9,16 +13,20 @@ Rules for every change:
   Never `gh`, never `tea`.
 - Cancel the automatic `pull_request` run after a push while debugging; dispatch only the rows that failed.
 - Don't re-run a platform that passed when nothing it builds from changed since.
+- Each area of work goes on its own branch, merged to `main` once every row it touches is green.
 
 ## Next
 
 1. **C3, below.** C2's shadow check fails the build on any difference, and it has passed on every platform, so
    `koh exts` matches the shell loops.
 2. **The Windows x64 release**, untried: the first `rel-*` tag after `main` publishes an x64 layer will show it.
-3. **`experiments/unseen.sh`**: its 11 `curl` checks of the broker fail on CI and don't fail the job. Most likely
-   the runner can't reach the container's published port; it predates this work.
-4. Spikes, in `docs/REVIEW.md`'s order. Spike 4's extraction cache for `dlopen`, `exec` and `mmap` would also cover
-   Windows' copy on open, which `KOH_CACHE` already helps.
+3. **`experiments/unseen.sh`**: 24 broker and client features the round trip never touches, the check that a
+   tree-shaken build from the size experiments (`docs/SPIKE.md`) still works. On CI its 11 `curl` checks fail and
+   don't fail the job; the 13 client checks pass. The job runs in a container, so `127.0.0.1` there isn't where
+   docker published the broker's port. `examples/pact_broker/roundtrip.sh` takes `NETWORK` for this, puts the
+   broker on the job's network and calls it by name; `unseen.sh` needs the same, then should fail the job.
+4. Spikes, in `docs/REVIEW.md`'s order. Spike 4's extraction cache now matters mostly for Windows, where every open
+   still writes a file; on Linux and macOS only a descriptor the kernel has to read, and `fopen`, still need one.
 
 Known and left: glibc's internal `execvp` bypasses `--wrap`.
 

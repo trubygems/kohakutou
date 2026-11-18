@@ -171,7 +171,7 @@ Every platform does the same four things in a different way.
 | **Ruby** | Static musl, Alpine 3.22 | Static libruby, libraries built from pinned source | Static, MSYS2 CLANGARM64 |
 | **Where the database lives** | Appended to the ELF, read through `/proc/self/exe` | `__KOH,__db` Mach-O section | `.kohdb` PE section |
 | **How calls are intercepted** | `--wrap` on libc | Defines the libc symbols, uses `dlsym(RTLD_NEXT)` | lld `--wrap=__imp_X` on kernel32 imports |
-| **An opened file becomes** | `memfd` | Unlinked temp file | `FILE_FLAG_DELETE_ON_CLOSE` temp file |
+| **An opened file is read** | From memory, or a sealed `memfd` once the kernel must read it | From memory, or an unlinked temp file once the kernel must read it | From a `FILE_FLAG_DELETE_ON_CLOSE` temp file, the last 16 reused |
 | **Keeping libraries apart** | `ld -r`, `objcopy --keep-global-symbols` | `ld -r -exported_symbols_list` | 132 clashing symbols renamed on Ruby's side |
 | **`fork`** | Stress tested | Not stress tested | Not available |
 
@@ -314,15 +314,17 @@ runner and the `tr-test` VM (attempts 259 and 263–267), and never on `win11` c
 **In the VFS**
 
 - On Windows there are still fixed limits, of 4096 on paths and on fake handles.
-- A file is copied whole into a real descriptor on open, which is why a virtual open costs ten times a real one on
-  macOS. It's staying that way, see "Why opens still copy".
+- On Windows, each packed file opened is still written to a temp file, though the last 16 are reused and
+  `KOH_CACHE` keeps them across runs.
+- On Linux and macOS, `fopen` and a descriptor the kernel must read (a dup, a lock, `sendfile`, one a child
+  inherits) still get a whole copy. See "How opens stopped copying".
 
-**Why opens still copy**
+**How opens stopped copying**
 
-Every virtual open returns a real descriptor, so whatever isn't wrapped (`read`, `fstat`, `dup`, a `FILE*`, a child
-process) just works. A mapping isn't a descriptor, so mapping a file would mean fake descriptors and wrapping
-everything that can touch one, where anything missed silently reads the wrong bytes. Measured on an arm64 Mac with
-Ruby 4.0 and the Rails example, 3774 files in a 19 MB database:
+Until 2026-11-17 every virtual open returned a real descriptor holding a copy, so whatever isn't wrapped (`read`,
+`fstat`, `dup`, a `FILE*`, a child process) just worked. The worry with anything else was fake descriptors, where a
+call missed silently reads the wrong bytes. Measured then on an arm64 Mac with Ruby 4.0 and the Rails example, 3774
+files in a 19 MB database:
 
 | | |
 |---|---|
@@ -336,11 +338,14 @@ Ruby 4.0 and the Rails example, 3774 files in a 19 MB database:
 | The same open on Linux, with `memfd_create`, under emulation | 12 µs |
 | SQLite's heap with and without `mmap_size` | 5 MB |
 
-So the cost is macOS's temp files rather than the copy, and Linux doesn't have it. SQLite already reads a database
-in the executable's mapping, and the copy is gone at `close`, so there's no lasting memory to get back from 82 MB. At
-most 1342 opens would cost 0.24 s of a Rails start of 0.97 s, and that counts paths that were only stated. Reusing
-temp files is out, as a `dup`ed or inherited descriptor shares its contents, and `shm_open` on macOS can't be read
-with `read`. Skipping `futimens` and `fchmod` would mean wrapping `fstat`, for under 4%. None of it is worth the risk.
+So the cost was macOS's temp files rather than the copy, and Linux barely had it. At most 1342 opens would cost
+0.24 s of a Rails start of 0.97 s, and that counts paths that were only stated.
+
+What made it safe: the descriptor is now a real one of `/`, opened read-only, standing in for the file. The wrapped
+calls answer from memory, anything unwrapped (`preadv`, `io_uring`) fails with `EISDIR` instead of reading the
+wrong bytes, and whatever needs the kernel to read the file makes it a real copy in that same descriptor first.
+Median of 25 starts on an arm64 Mac: `cli` 31.0 to 20.2 ms, `hello` 7.5 to 6.6 ms. Windows doesn't do this yet; it
+keeps its last 16 files open and reopens them instead.
 
 What takes longer is Ruby compiling: 140 ms for the 1161 files Rails loads, against 63 ms to load the same code
 from `RubyVM::InstructionSequence` binaries, which come to 7.3 MB, or 3.7 MB deflated, for 7 MB of source. That's
@@ -556,7 +561,8 @@ the round trips and the tests, plus about 2 minutes of MSYS2 setup on Windows.
       Everything so far ran on one arm64 Mac, so native x86-64 hasn't run either.
 - [x] A prebuilt runtime for Windows. `lib/kohakutou/pe.rb` adds the database as the last PE section with no linker,
       the stub finds it from its own headers, and every Windows binary is now made this way. Only arm64 so far.
-- [x] Measure `mmap` instead of copying each file on open. It wouldn't help, so it isn't done, see "Why opens still copy".
+- [x] Stop copying each file on open. Measured first and judged not worth it; done on Linux and macOS with a
+      placeholder descriptor, see "How opens stopped copying".
 - [x] Pin the Windows toolchain as macOS is pinned, with dependencies built from source instead of MSYS2's
       unpinned packages. A checksummed `llvm-mingw` cross-build of x64 was tried and removed once x64 built natively
       in CLANG64, so pinning now means the MSYS2 packages themselves or a native toolchain per architecture.

@@ -3,7 +3,8 @@
 What's needed to repeat the experiments in the [spike report](../docs/SPIKE.md#size-reduction). None
 of this is part of the build. It ran on Linux only, and against an earlier layout, from before
 pact-ffi and the CA bundle. These files are kept as they ran, except that `trace.sh` and `unseen.sh`
-now find the checkout themselves. They haven't been run again since that change.
+now find the checkout themselves. `unseen.sh` also runs in CI after the round trip, where its 11 `curl` checks
+can't yet reach the broker and don't fail the job (`docs/PLAN-outstanding.md`); the rest haven't run again.
 
 | File | Purpose |
 |---|---|

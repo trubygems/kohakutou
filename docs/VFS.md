@@ -39,7 +39,8 @@ On Windows the same surface is covered through kernel32 imports (`CreateFileW`, 
 
 ## Windows extraction cache
 
-Each open of a packed file on Windows writes it to a temp file that goes when it closes. `KOH_CACHE=<dir>` writes
+Each open of a packed file on Windows writes it to a temp file that goes when it closes, except that the 16 most
+recently written are held open, so opening one again reopens that file rather than writing it again. `KOH_CACHE=<dir>` writes
 each file once instead, into `<dir>\koh-<crc>-<size>\`, named by the checksum and size the packer stored, so a
 new pack never reads an old one's files. A file is written under a temp name and renamed into place, so another
 process reading the cache sees all of it or none. It's opt in, as it leaves the packed code on disk; delete the

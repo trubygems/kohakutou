@@ -14,7 +14,8 @@ From a full read of `rosetta` after every row went green, since merged to `main`
 
 ### Performance
 
-- Windows copies every packed file opened for reading to a temp file, every time. Spike 4 would help here most.
+- Windows still writes each packed file opened for reading to a temp file, though it reopens the last 16 rather than
+  writing them again, and `KOH_CACHE` keeps them across runs. Spike 4 would help here most.
 
 ### Maintainability
 
@@ -25,7 +26,8 @@ From a full read of `rosetta` after every row went green, since merged to `main`
 ### Tests, CI and release
 
 - The Windows x64 release is wired up but hasn't run end to end yet.
-- `experiments/unseen.sh`'s `curl` checks of the broker fail on CI without failing the job.
+- `experiments/unseen.sh`'s 11 `curl` checks of the broker fail on CI without failing the job: they call
+  `127.0.0.1` from inside the job's container, where the published port isn't. `roundtrip.sh`'s `NETWORK` is the fix.
 
 ### By design
 
@@ -52,13 +54,25 @@ From a full read of `rosetta` after every row went green, since merged to `main`
    `load_iseq` hook in `__boot.rb` can fall back to compiling. The packer can only write them when its Ruby is the
    runtime's exact build, which cross-packing isn't; compiling on first run into `KOH_CACHE` avoids that and
    needs no format change. 7.3 MB more per Rails database if packed, so opt-in either way.
-4. Opt-in extraction cache keyed by archive hash, for real `dlopen`, `exec` and `mmap`, and Windows reads. Windows
-   reads have it, as `KOH_CACHE` (see `docs/VFS.md`); `dlopen`, `exec` and `mmap` don't yet.
+4. Opt-in extraction cache keyed by archive hash, for whatever still needs a real file. Windows reads have it, as
+   `KOH_CACHE` (see `docs/VFS.md`). On Linux and macOS reads and private `mmap`s come from memory, so only a
+   descriptor the kernel must read (a dup, a lock, `sendfile`, an inherited one) and `fopen` would use it.
 5. Differential VFS fuzzing against a real directory, which would have caught the inode and device mismatches fixed
    below. Done as a differential check in `test/apps/vfs`, over a fixed seed's respellings of the tree's paths.
 
 Native cross builds for x86-64 were dropped: both x86-64 targets build natively (macOS without Xcode, Windows
 in MSYS2 CLANG64 under Prism), and the llvm-mingw path and its `x64-pins` were removed.
+
+## Resolved, 2026-11-17
+
+- Linux and macOS serve a packed file's `read`, `pread`, `readv`, `lseek`, `fstat` and private `mmap` from memory.
+  The descriptor is a placeholder, `/` opened read-only, so an unwrapped read fails with `EISDIR` rather than
+  reading the wrong bytes, and it becomes a real copy in place when the kernel must read it, including before an
+  `exec` or spawn that inherits it. `cli` starts in 20.2 ms instead of 31.0 on an arm64 Mac.
+- Windows keeps its 16 most recently extracted files open and reopens one rather than writing it again.
+- Making a copy real deadlocked on Linux: musl's `futimens` calls `utimensat`, which `--wrap` sends back to the VFS
+  while it holds its lock. The copy now calls the real `utimensat`.
+- `test/run.sh`'s `no-memfd-no-tmp` asks for a real copy on purpose, as reading no longer needs one.
 
 ## Resolved, from the 2026-11-15 review
 

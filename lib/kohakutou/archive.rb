@@ -1,3 +1,4 @@
+require 'etc'
 require 'fileutils'
 require 'tmpdir'
 require 'zlib'
@@ -98,9 +99,10 @@ module Kohakutou
       packed.bytesize < data.bytesize ? packed : data
     end
 
-    # Compresses every file in two runs of zstd, the first training a dictionary on them all. They're copied to
-    # numbered names first, so the files are listed in a fixed order and their copies can't collide.
-    # Returns the dictionary, empty when there were too few files to train one, and where the copies went.
+    # Compresses every file with zstd: one run trains a dictionary on them all, then a run per CPU compresses a
+    # share of them each. They're linked (else copied) to numbered names first, so the files are listed in a fixed
+    # order and their outputs can't collide. Returns the dictionary, empty when there were too few files to train
+    # one, and where the outputs went.
     def zstd_all(tmp)
       cmd = self.class.zstd
       src, zst = "#{tmp}/src", "#{tmp}/zst"
@@ -108,17 +110,31 @@ module Kohakutou
       list = []
       @rows.each_with_index do |(path, file), i|
         next if @raw[path] || File.size(file).zero?
-        FileUtils.cp(file, "#{src}/#{i}")
+        begin
+          File.link(file, "#{src}/#{i}")
+        rescue SystemCallError
+          FileUtils.cp(file, "#{src}/#{i}")
+        end
         list << "#{src}/#{i}"
       end
+      return [''.b, zst] if list.empty?
       File.write("#{tmp}/list", list.join("\n") + "\n")
       dict = "#{tmp}/dict"
       quiet = { out: File::NULL, err: File::NULL }
       trained = list.size >= 8 &&
                 system(cmd, '-q', '--train', '--filelist', "#{tmp}/list", '-o', dict, "--maxdict=#{DICT_MAX}", **quiet)
-      args = [cmd, '-q', '-19', '--no-check', '--no-dictID', '--filelist', "#{tmp}/list", '--output-dir-flat', zst]
+      args = [cmd, '-q', '-19', '--no-check', '--no-dictID', '--output-dir-flat', zst]
       args += ['-D', dict] if trained
-      system(*args, err: File::NULL) or raise Error, "#{cmd} couldn't compress the packed files" unless list.empty?
+      # Shares dealt round-robin, so each gets as many large files as the next.
+      shares = list.each_with_index.group_by { |_, i| i % [Etc.nprocessors, list.size].min }.values
+      pids = shares.each_with_index.map do |share, n|
+        File.write("#{tmp}/list.#{n}", share.map(&:first).join("\n") + "\n")
+        Process.spawn(*args, '--filelist', "#{tmp}/list.#{n}", out: File::NULL, err: "#{tmp}/err.#{n}")
+      end
+      failed = pids.each_with_index.reject { |pid, _| Process.wait2(pid).last.success? }
+      unless failed.empty?
+        raise Error, "#{cmd} couldn't compress the packed files: #{File.read("#{tmp}/err.#{failed[0][1]}").strip}"
+      end
       [trained ? File.binread(dict) : ''.b, zst]
     end
 

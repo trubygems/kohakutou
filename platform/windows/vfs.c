@@ -3,10 +3,10 @@
    --wrap=__imp_X replaces those imports and nothing above them needs patching. A wrapper for
    __imp_X is a data pointer to the replacement, and __real___imp_X is the real function.
 
-   A file opened to be read becomes a temp file that deletes itself, because the handle then
-   works with everything: ReadFile, CreateFileMapping, the CRT. Anything opened only to be
-   looked at (stat, directories) gets a made-up handle, so stat costs no syscalls. Those must
-   never reach an API that isn't wrapped here, and Ruby's stat and opendir paths don't. */
+   A file opened to be read is served from memory through a placeholder handle (see mem_open), and becomes a temp
+   file that deletes itself only where the kernel or the CRT's DLL must read it: a mapping, _wfopen, CopyFile.
+   Anything opened only to be looked at (stat, directories) gets a made-up handle, so stat costs no syscalls.
+   Those must never reach an API that isn't wrapped here, and Ruby's stat and opendir paths don't. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <zlib.h>
@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
+#include <sys/stat.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,12 +85,14 @@ static int virt(const wchar_t *w, char *key) {
 }
 
 static void cache_init(void);
+static void mem_init(void);
 void koh_vfs_index(void) {
   wchar_t exe[MAX]; WIN32_FILE_ATTRIBUTE_DATA d0;
   InitializeCriticalSection(&mu);
   trace = !!getenv("KOH_TRACE");
   if (GetModuleFileNameW(0, exe, MAX) && GetFileAttributesExW(exe, GetFileExInfoStandard, &d0)) koh_vfs_ft = d0.ftLastWriteTime;
   cache_init();
+  mem_init();
 }
 static DWORD attrs(int k) { return k == 2 ? (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY) : FILE_ATTRIBUTE_READONLY; }
 
@@ -234,6 +237,212 @@ static HANDLE extract(const char *key, long long sz) {
   return h;
 }
 
+/* A packed file opened to be read is served from memory. Its handle is a placeholder, the executable opened only to
+   read its attributes, so whatever isn't wrapped here fails rather than reading the wrong bytes: ReadFile through
+   the CRT's own copy in its DLL is refused for want of read access. Ruby's reads, seeks, stat and close all reach
+   these wrappers. A mapping of one is made from a temp file, as the kernel must read that itself. Handles that
+   share a file object (DuplicateHandle, dup) share the state, and so the file position, as on a real file. */
+typedef struct { char *key; long long size; const char *data; char *own; long long pos; LONG refs; HANDLE priv; SRWLOCK mu; } M;
+typedef struct { HANDLE h; M *m; } MH;
+static MH *mems; static size_t mem_cap; static volatile LONG mem_n;
+static SRWLOCK memmu = SRWLOCK_INIT;
+static wchar_t self_exe[MAX];
+static BOOL (WINAPI *same_object)(HANDLE, HANDLE);
+static size_t mem_hash(HANDLE h) { return (size_t)(((uintptr_t)h >> 2) * 0x9E3779B97F4A7C15ull); }
+static void mem_unref(M *m) {
+  if (InterlockedDecrement(&m->refs)) return;
+  REAL(CloseHandle)(m->priv); free(m->own); free(m->key); free(m);
+}
+/* Removes h, returning what it held, with its reference. */
+static M *mem_take(HANDLE h) {
+  if (!InterlockedCompareExchange(&mem_n, 0, 0) || h == INVALID_HANDLE_VALUE || !h) return 0;
+  M *m = 0;
+  AcquireSRWLockExclusive(&memmu);
+  size_t i = mem_hash(h) & (mem_cap - 1);
+  for (; mems[i].h; i = (i + 1) & (mem_cap - 1)) if (mems[i].h == h) break;
+  if (mems[i].h) {
+    m = mems[i].m; mems[i].h = 0; mems[i].m = 0; InterlockedDecrement(&mem_n);
+    /* Linear probing: move up whatever followed, so lookups never stop at the gap. */
+    for (size_t j = (i + 1) & (mem_cap - 1); mems[j].h; j = (j + 1) & (mem_cap - 1)) {
+      size_t want = mem_hash(mems[j].h) & (mem_cap - 1);
+      if ((j > i && (want <= i || want > j)) || (j < i && want <= i && want > j)) { mems[i] = mems[j]; mems[j].h = 0; mems[j].m = 0; i = j; }
+    }
+  }
+  ReleaseSRWLockExclusive(&memmu);
+  return m;
+}
+/* Adds h for m, taking a reference. */
+static int mem_put(HANDLE h, M *m) {
+  M *stale = mem_take(h);
+  if (stale) mem_unref(stale);
+  AcquireSRWLockExclusive(&memmu);
+  if ((size_t)(mem_n + 1) * 2 > mem_cap) {
+    size_t nc = mem_cap ? mem_cap * 2 : 64; MH *g = calloc(nc, sizeof *g), *old = mems; size_t oc = mem_cap;
+    if (!g) { ReleaseSRWLockExclusive(&memmu); return 0; }
+    mems = g; mem_cap = nc;
+    for (size_t i = 0; i < oc; i++) if (old[i].h) {
+      size_t j = mem_hash(old[i].h) & (nc - 1);
+      while (mems[j].h) j = (j + 1) & (nc - 1);
+      mems[j] = old[i];
+    }
+    free(old);
+  }
+  size_t i = mem_hash(h) & (mem_cap - 1);
+  while (mems[i].h) i = (i + 1) & (mem_cap - 1);
+  mems[i].h = h; mems[i].m = m; InterlockedIncrement(&m->refs); InterlockedIncrement(&mem_n);
+  ReleaseSRWLockExclusive(&memmu);
+  return 1;
+}
+static M *mem_of(HANDLE h) {
+  if (!InterlockedCompareExchange(&mem_n, 0, 0) || h == INVALID_HANDLE_VALUE || !h) return 0;
+  M *m = 0;
+  AcquireSRWLockShared(&memmu);
+  for (size_t i = mem_hash(h) & (mem_cap - 1); mems[i].h; i = (i + 1) & (mem_cap - 1)) if (mems[i].h == h) { m = mems[i].m; break; }
+  ReleaseSRWLockShared(&memmu);
+  /* A handle closed where this file can't see, inside the CRT's DLL, leaves its entry behind, and the value can come
+     back as another handle: that one isn't the placeholder's file object. */
+  if (m && same_object && !same_object(h, m->priv)) { M *s = mem_take(h); if (s) mem_unref(s); return 0; }
+  return m;
+}
+/* KOH_EXTRACT=1 extracts every read as before, to compare or to rule this out. */
+static void mem_init(void) {
+  const char *x = getenv("KOH_EXTRACT");
+  if ((x && *x && strcmp(x, "0")) || !GetModuleFileNameW(0, self_exe, MAX)) self_exe[0] = 0;
+  HMODULE kb = GetModuleHandleW(L"kernelbase.dll");
+  if (kb) same_object = (BOOL (WINAPI *)(HANDLE, HANDLE))(void (*)(void))GetProcAddress(kb, "CompareObjectHandles");
+}
+/* A placeholder handle for key, or INVALID_HANDLE_VALUE to extract it instead. */
+static HANDLE mem_open(const char *key, long long sz, BOOL inherit) {
+  if (!self_exe[0]) return INVALID_HANDLE_VALUE;
+  E *e = slot(key);
+  if (!e->p || e->k != 1 || e->size != sz) return INVALID_HANDLE_VALUE;
+  M *m = calloc(1, sizeof *m);
+  if (!m || !(m->key = strdup(key))) { free(m); return INVALID_HANDLE_VALUE; }
+  m->size = sz; InitializeSRWLock(&m->mu);
+  if (e->stored == sz) m->data = (const char *)e->data;
+  else if (!(m->own = malloc(sz ? sz : 1)) || unpack(e, m->own)) { free(m->own); free(m->key); free(m); return INVALID_HANDLE_VALUE; }
+  else m->data = m->own;
+  SECURITY_ATTRIBUTES sa = { sizeof sa, 0, inherit };
+  HANDLE h = REAL(CreateFileW)(self_exe, FILE_READ_ATTRIBUTES, SHARE_ALL, &sa, OPEN_EXISTING, 0, 0);
+  if (h != INVALID_HANDLE_VALUE && !DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &m->priv, 0, FALSE, DUPLICATE_SAME_ACCESS)) m->priv = 0;
+  if (h == INVALID_HANDLE_VALUE || !m->priv || !mem_put(h, m)) {
+    if (h != INVALID_HANDLE_VALUE) REAL(CloseHandle)(h);
+    if (m->priv) REAL(CloseHandle)(m->priv);
+    free(m->own); free(m->key); free(m);
+    return INVALID_HANDLE_VALUE;
+  }
+  if (trace) fprintf(stderr, "VFSOPEN %s (memory)\n", key);
+  return h;
+}
+/* Up to n bytes from off, or the position when off is null, which then moves on past them. */
+static DWORD mem_read(M *m, void *buf, DWORD n, const long long *off) {
+  AcquireSRWLockExclusive(&m->mu);
+  long long at = off ? *off : m->pos, c = at < m->size ? m->size - at : 0;
+  if (c > n) c = n;
+  if (c > 0) memcpy(buf, m->data + at, (size_t)c);
+  if (c >= 0) m->pos = at + c;
+  ReleaseSRWLockExclusive(&m->mu);
+  return (DWORD)c;
+}
+static int mem_seek(M *m, long long d, DWORD how, long long *out) {
+  AcquireSRWLockExclusive(&m->mu);
+  long long np = (how == FILE_BEGIN ? 0 : how == FILE_CURRENT ? m->pos : m->size) + d;
+  if (how > FILE_END) np = -2;
+  if (np >= 0) m->pos = np;
+  ReleaseSRWLockExclusive(&m->mu);
+  if (np == -2) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+  if (np < 0) { SetLastError(ERROR_NEGATIVE_SEEK); return 0; }
+  *out = np;
+  return 1;
+}
+WRAP(BOOL, ReadFile, (HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ol)) {
+  M *m = mem_of(h);
+  if (!m) return REAL(ReadFile)(h, buf, n, got, ol);
+  if (!ol) { DWORD c = mem_read(m, buf, n, 0); if (got) *got = c; SetLastError(NO_ERROR); return TRUE; }
+  /* An offset given on a handle opened for synchronous reads: at or past the end that's ERROR_HANDLE_EOF. */
+  long long off = ((long long)ol->OffsetHigh << 32) | ol->Offset;
+  DWORD c = off < m->size ? mem_read(m, buf, n, &off) : 0;
+  if (got) *got = c;
+  ol->InternalHigh = c; ol->Internal = (n && !c) ? (ULONG_PTR)0xC0000011L : 0;   /* STATUS_END_OF_FILE */
+  if (ol->hEvent) SetEvent(ol->hEvent);
+  if (n && !c) { SetLastError(ERROR_HANDLE_EOF); return FALSE; }
+  SetLastError(NO_ERROR);
+  return TRUE;
+}
+WRAP(BOOL, GetOverlappedResult, (HANDLE h, LPOVERLAPPED ol, LPDWORD got, BOOL wait)) {
+  if (!mem_of(h)) return REAL(GetOverlappedResult)(h, ol, got, wait);
+  *got = (DWORD)ol->InternalHigh;
+  if (ol->Internal) { SetLastError(ERROR_HANDLE_EOF); return FALSE; }
+  return TRUE;
+}
+WRAP(DWORD, SetFilePointer, (HANDLE h, LONG lo, PLONG hi, DWORD how)) {
+  M *m = mem_of(h); long long np;
+  if (!m) return REAL(SetFilePointer)(h, lo, hi, how);
+  if (!mem_seek(m, hi ? (long long)(((unsigned long long)(DWORD)*hi << 32) | (DWORD)lo) : lo, how, &np)) return INVALID_SET_FILE_POINTER;
+  if (hi) *hi = (LONG)(np >> 32);
+  else if (np >> 32) { SetLastError(ERROR_INVALID_PARAMETER); return INVALID_SET_FILE_POINTER; }
+  SetLastError(NO_ERROR);
+  return (DWORD)np;
+}
+WRAP(BOOL, SetFilePointerEx, (HANDLE h, LARGE_INTEGER d, PLARGE_INTEGER out, DWORD how)) {
+  M *m = mem_of(h); long long np;
+  if (!m) return REAL(SetFilePointerEx)(h, d, out, how);
+  if (!mem_seek(m, d.QuadPart, how, &np)) return FALSE;
+  if (out) out->QuadPart = np;
+  return TRUE;
+}
+WRAP(DWORD, GetFileSize, (HANDLE h, LPDWORD hi)) {
+  M *m = mem_of(h);
+  if (!m) return REAL(GetFileSize)(h, hi);
+  if (hi) *hi = (DWORD)(m->size >> 32);
+  SetLastError(NO_ERROR);
+  return (DWORD)m->size;
+}
+WRAP(BOOL, GetFileSizeEx, (HANDLE h, PLARGE_INTEGER sz)) {
+  M *m = mem_of(h);
+  if (!m) return REAL(GetFileSizeEx)(h, sz);
+  sz->QuadPart = m->size;
+  return TRUE;
+}
+/* Nothing else can write a packed file, so a lock always succeeds. */
+WRAP(BOOL, LockFileEx, (HANDLE h, DWORD fl, DWORD r, DWORD lo, DWORD hi, LPOVERLAPPED ol)) {
+  if (!mem_of(h)) return REAL(LockFileEx)(h, fl, r, lo, hi, ol);
+  if (ol) { ol->Internal = 0; ol->InternalHigh = 0; if (ol->hEvent) SetEvent(ol->hEvent); }
+  return TRUE;
+}
+WRAP(BOOL, UnlockFileEx, (HANDLE h, DWORD r, DWORD lo, DWORD hi, LPOVERLAPPED ol)) {
+  if (!mem_of(h)) return REAL(UnlockFileEx)(h, r, lo, hi, ol);
+  if (ol) { ol->Internal = 0; ol->InternalHigh = 0; if (ol->hEvent) SetEvent(ol->hEvent); }
+  return TRUE;
+}
+WRAP(BOOL, UnlockFile, (HANDLE h, DWORD ol, DWORD oh, DWORD lo, DWORD hi)) {
+  return mem_of(h) ? TRUE : REAL(UnlockFile)(h, ol, oh, lo, hi);
+}
+/* Same-process copies share the state; one for another process is the bare placeholder, and its reads fail. */
+WRAP(BOOL, DuplicateHandle, (HANDLE sp, HANDLE s, HANDLE tp, LPHANDLE t, DWORD acc, BOOL inh, DWORD opt)) {
+  M *m = GetProcessId(sp) == GetCurrentProcessId() ? mem_of(s) : 0;
+  if (!m) return REAL(DuplicateHandle)(sp, s, tp, t, acc, inh, opt);
+  InterlockedIncrement(&m->refs);
+  if (opt & DUPLICATE_CLOSE_SOURCE) { M *was = mem_take(s); if (was) mem_unref(was); }
+  BOOL r = REAL(DuplicateHandle)(sp, s, tp, t, acc, inh, opt);
+  if (r && t && GetProcessId(tp) == GetCurrentProcessId()) mem_put(*t, m);
+  mem_unref(m);
+  return r;
+}
+/* The kernel reads a mapping itself, so it's made from a real copy, which the mapping keeps until it's unmapped. */
+#define MAP(name, str) \
+  WRAP(HANDLE, name, (HANDLE h, LPSECURITY_ATTRIBUTES sa, DWORD prot, DWORD hi, DWORD lo, str n)) { \
+    M *m = mem_of(h); \
+    if (!m) return REAL(name)(h, sa, prot, hi, lo, n); \
+    HANDLE t = extract(m->key, m->size); \
+    if (t == INVALID_HANDLE_VALUE) return 0; \
+    HANDLE r = REAL(name)(t, sa, prot, hi, lo, n); DWORD e = GetLastError(); \
+    REAL(CloseHandle)(t); SetLastError(e); \
+    return r; \
+  }
+MAP(CreateFileMappingA, LPCSTR)
+MAP(CreateFileMappingW, LPCWSTR)
+
 /* A trailing separator asks for a directory, which NTFS refuses to open a file as. */
 static int dir_only(const wchar_t *p) { size_t l = wcslen(p); return l && (p[l - 1] == L'\\' || p[l - 1] == L'/'); }
 #define WRITES (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE | WRITE_DAC | WRITE_OWNER)
@@ -250,40 +459,51 @@ WRAP(HANDLE, CreateFileW, (LPCWSTR p, DWORD acc, DWORD sh, LPSECURITY_ATTRIBUTES
     if (!(fl & FILE_FLAG_BACKUP_SEMANTICS)) { SetLastError(ERROR_ACCESS_DENIED); return INVALID_HANDLE_VALUE; }
     return fake_new(key, 2, 0);
   }
-  return (acc & READS) ? extract(key, sz) : fake_new(key, 1, sz);
+  if (!(acc & READS)) return fake_new(key, 1, sz);
+  HANDLE h = mem_open(key, sz, sa && sa->bInheritHandle);
+  return h != INVALID_HANDLE_VALUE ? h : extract(key, sz);
 }
 WRAP(BOOL, CloseHandle, (HANDLE h)) {
   F *f = fake_of(h);
   if (f) { fake_free(f); return TRUE; }
+  M *m = mem_take(h);
+  if (m) mem_unref(m);
   return REAL(CloseHandle)(h);
+}
+/* What a made-up or memory handle names: its key, kind and size. */
+static int about(HANDLE h, const char **key, int *k, long long *size) {
+  F *f = fake_of(h); M *m;
+  if (f) { *key = f->key; *k = f->k; *size = f->size; return 1; }
+  if ((m = mem_of(h))) { *key = m->key; *k = 1; *size = m->size; return 1; }
+  return 0;
 }
 WRAP(DWORD, GetFileType, (HANDLE h)) {
   if (fake_of(h)) { SetLastError(NO_ERROR); return FILE_TYPE_DISK; }
   return REAL(GetFileType)(h);
 }
 WRAP(BOOL, GetFileInformationByHandle, (HANDLE h, LPBY_HANDLE_FILE_INFORMATION i)) {
-  F *f = fake_of(h);
-  if (!f) return REAL(GetFileInformationByHandle)(h, i);
-  size_t x = hsh(f->key);
+  const char *key; int k; long long size;
+  if (!about(h, &key, &k, &size)) return REAL(GetFileInformationByHandle)(h, i);
+  size_t x = hsh(key);
   memset(i, 0, sizeof *i);
-  i->dwFileAttributes = attrs(f->k);
+  i->dwFileAttributes = attrs(k);
   i->ftCreationTime = i->ftLastAccessTime = i->ftLastWriteTime = koh_vfs_ft;
   i->dwVolumeSerialNumber = 0xC7A7E;
-  i->nFileSizeHigh = (DWORD)(f->size >> 32); i->nFileSizeLow = (DWORD)f->size;
+  i->nFileSizeHigh = (DWORD)(size >> 32); i->nFileSizeLow = (DWORD)size;
   i->nNumberOfLinks = 1;
   i->nFileIndexHigh = (DWORD)((unsigned long long)x >> 32); i->nFileIndexLow = (DWORD)x;
   return TRUE;
 }
 WRAP(BOOL, GetFileInformationByHandleEx, (HANDLE h, FILE_INFO_BY_HANDLE_CLASS c, LPVOID b, DWORD n)) {
-  F *f = fake_of(h);
-  if (!f) return REAL(GetFileInformationByHandleEx)(h, c, b, n);
+  const char *key; int k; long long size;
+  if (!about(h, &key, &k, &size)) return REAL(GetFileInformationByHandleEx)(h, c, b, n);
   if (c == FileAttributeTagInfo && n >= sizeof(FILE_ATTRIBUTE_TAG_INFO)) {
-    FILE_ATTRIBUTE_TAG_INFO *t = b; t->FileAttributes = attrs(f->k); t->ReparseTag = 0;
+    FILE_ATTRIBUTE_TAG_INFO *t = b; t->FileAttributes = attrs(k); t->ReparseTag = 0;
     return TRUE;
   }
   /* Ruby's File.identical? and stat's inode, the same as GetFileInformationByHandle's. */
   if (c == FileIdInfo && n >= sizeof(FILE_ID_INFO)) {
-    FILE_ID_INFO *t = b; unsigned long long x = hsh(f->key);
+    FILE_ID_INFO *t = b; unsigned long long x = hsh(key);
     memset(t, 0, sizeof *t); t->VolumeSerialNumber = 0xC7A7E; memcpy(&t->FileId, &x, sizeof x);
     return TRUE;
   }
@@ -300,10 +520,10 @@ static wchar_t drive(void) {
 }
 /* Ruby turns a directory handle back into a path before listing it. */
 WRAP(DWORD, GetFinalPathNameByHandleW, (HANDLE h, LPWSTR out, DWORD cch, DWORD fl)) {
-  F *f = fake_of(h);
-  if (!f) return REAL(GetFinalPathNameByHandleW)(h, out, cch, fl);
+  const char *key; int k; long long size;
+  if (!about(h, &key, &k, &size)) return REAL(GetFinalPathNameByHandleW)(h, out, cch, fl);
   wchar_t w[MAX]; char u[MAX];
-  snprintf(u, sizeof u, "\\\\?\\%c:\\" ROOT "%s%s", (char)drive(), f->key[0] ? "\\" : "", f->key);
+  snprintf(u, sizeof u, "\\\\?\\%c:\\" ROOT "%s%s", (char)drive(), key[0] ? "\\" : "", key);
   for (char *c = u; *c; c++) if (*c == '/') *c = '\\';
   DWORD l = MultiByteToWideChar(CP_UTF8, 0, u, -1, w, MAX);
   if (!l) return 0;
@@ -312,7 +532,8 @@ WRAP(DWORD, GetFinalPathNameByHandleW, (HANDLE h, LPWSTR out, DWORD cch, DWORD f
   return l - 1;
 }
 WRAP(BOOL, DeviceIoControl, (HANDLE h, DWORD code, LPVOID in, DWORD inl, LPVOID out, DWORD outl, LPDWORD ret, LPOVERLAPPED o)) {
-  if (fake_of(h)) { SetLastError(ERROR_NOT_A_REPARSE_POINT); return FALSE; }
+  const char *key; int k; long long size;
+  if (about(h, &key, &k, &size)) { SetLastError(ERROR_NOT_A_REPARSE_POINT); return FALSE; }
   return REAL(DeviceIoControl)(h, code, in, inl, out, outl, ret, o);
 }
 WRAP(DWORD, GetFileAttributesW, (LPCWSTR p)) {
@@ -498,7 +719,7 @@ extern int (*__real___imp__wchdir)(const wchar_t *);
 static int my_wchdir(const wchar_t *p) { return do_chdir(p, __real___imp__wchdir); }
 int (*__wrap___imp__wchdir)(const wchar_t *) = my_wchdir;
 int __wrap__wchdir(const wchar_t *p) { return my_wchdir(p); }
-static int do_wopen(const wchar_t *p, int fl, int pm, int (*real)(const wchar_t *, int, ...)) {
+static int do_wopen(const wchar_t *p, int fl, int pm, int (*real)(const wchar_t *, int, ...), int mem) {
   char key[MAX]; long long sz = 0;
   if (!virt(p, key)) return real(p, fl, pm);
   int k = kind(key, &sz);
@@ -506,28 +727,108 @@ static int do_wopen(const wchar_t *p, int fl, int pm, int (*real)(const wchar_t 
   if (!k) { errno = ENOENT; return -1; }
   if (k == 2) { errno = EACCES; return -1; }
   if (dir_only(p)) { SetLastError(ERROR_DIRECTORY); errno = ENOTDIR; return -1; }
-  HANDLE h = extract(key, sz);
+  HANDLE h = mem ? mem_open(key, sz, !(fl & _O_NOINHERIT)) : INVALID_HANDLE_VALUE;
+  if (h == INVALID_HANDLE_VALUE) h = extract(key, sz);
   if (h == INVALID_HANDLE_VALUE) { errno = EIO; return -1; }
   int fd = _open_osfhandle((intptr_t)h, fl & (_O_TEXT | _O_RDONLY | _O_APPEND));
-  if (fd == -1) REAL(CloseHandle)(h);
+  if (fd == -1) CloseHandle(h);
   return fd;
 }
 extern int (*__real___imp__wopen)(const wchar_t *, int, ...);
 static int my_wopen(const wchar_t *p, int fl, ...) {
   va_list a; va_start(a, fl); int pm = va_arg(a, int); va_end(a);
-  return do_wopen(p, fl, pm, __real___imp__wopen);
+  return do_wopen(p, fl, pm, __real___imp__wopen, 1);
 }
 int (*__wrap___imp__wopen)(const wchar_t *, int, ...) = my_wopen;
 int __wrap__wopen(const wchar_t *p, int fl, ...) {
   va_list a; va_start(a, fl); int pm = va_arg(a, int); va_end(a);
-  return do_wopen(p, fl, pm, __real___imp__wopen);
+  return do_wopen(p, fl, pm, __real___imp__wopen, 1);
 }
-/* OpenSSL reads the CA bundle with this, and the CRT calling CreateFileW inside its DLL is out of reach. */
+/* OpenSSL reads the CA bundle with this, and the CRT calling CreateFileW inside its DLL is out of reach. Its
+   FILE reads happen in the CRT's DLL too, so this one gets a real file. */
 extern FILE *(*__real___imp__wfopen)(const wchar_t *, const wchar_t *);
 static FILE *my_wfopen(const wchar_t *p, const wchar_t *m) {
   char key[MAX];
   if (!virt(p, key)) return __real___imp__wfopen(p, m);
-  int fd = do_wopen(p, wcspbrk(m, L"wa+") ? _O_WRONLY : _O_RDONLY | _O_BINARY, 0, __real___imp__wopen);
+  int fd = do_wopen(p, wcspbrk(m, L"wa+") ? _O_WRONLY : _O_RDONLY | _O_BINARY, 0, __real___imp__wopen, 0);
   return fd < 0 ? NULL : _wfdopen(fd, m);
 }
 FILE *(*__wrap___imp__wfopen)(const wchar_t *, const wchar_t *) = my_wfopen;
+
+/* The CRT calls on a descriptor that reach the handle inside its DLL, where the wraps above can't see them. Each
+   wraps both spellings where the thunk's import is wrapped too, calling the real import so as not to come back. */
+#define CRT(ret, name, args, call) \
+  extern ret (*__real___imp_##name) args; \
+  static ret my_##name args; \
+  ret (*__wrap___imp_##name) args = my_##name; \
+  ret __wrap_##name args { return my_##name call; } \
+  static ret my_##name args
+static M *mem_fd(int fd) { return mem_of((HANDLE)_get_osfhandle(fd)); }
+/* Before the CRT closes the handle itself, so its value can't come back while it's still listed. */
+CRT(int, _close, (int fd), (fd)) {
+  M *m = mem_take((HANDLE)_get_osfhandle(fd));
+  if (m) mem_unref(m);
+  return __real___imp__close(fd);
+}
+CRT(long long, _lseeki64, (int fd, long long off, int how), (fd, off, how)) {
+  M *m = mem_fd(fd); long long np;
+  if (!m) return __real___imp__lseeki64(fd, off, how);
+  if (how < 0 || how > 2) { errno = EINVAL; return -1; }
+  if (!mem_seek(m, off, (DWORD)how, &np)) { errno = EINVAL; return -1; }
+  return np;
+}
+/* Text mode as the CRT does it: CR LF reads as LF, and ^Z ends the file. */
+CRT(int, _read, (int fd, void *buf, unsigned n), (fd, buf, n)) {
+  M *m = mem_fd(fd);
+  if (!m) return __real___imp__read(fd, buf, n);
+  if ((int)n < 0) { errno = EINVAL; return -1; }
+  int was = _setmode(fd, _O_BINARY);
+  if (was != -1 && was != _O_BINARY) _setmode(fd, was);
+  if (was == -1 || was == _O_BINARY) return (int)mem_read(m, buf, n, 0);
+  char *o = buf; unsigned got = 0;
+  AcquireSRWLockExclusive(&m->mu);
+  while (got < n && m->pos < m->size) {
+    char c = m->data[m->pos];
+    if (c == 0x1A) break;
+    if (c == '\r' && m->pos + 1 < m->size && m->data[m->pos + 1] == '\n') { o[got++] = '\n'; m->pos += 2; continue; }
+    o[got++] = c; m->pos++;
+  }
+  ReleaseSRWLockExclusive(&m->mu);
+  return (int)got;
+}
+static __time64_t unix_of(FILETIME f) { return (__time64_t)((((unsigned long long)f.dwHighDateTime << 32 | f.dwLowDateTime) - 116444736000000000ull) / 10000000); }
+/* The CRT's fstat asks the placeholder, the executable, so its answer becomes the packed file's. */
+extern int __real_fstat64(int, struct _stat64 *);
+int __wrap_fstat64(int fd, struct _stat64 *st) {
+  int r = __real_fstat64(fd, st); M *m;
+  if (r || !(m = mem_fd(fd))) return r;
+  st->st_size = m->size;
+  st->st_mode = _S_IFREG | _S_IREAD | (_S_IREAD >> 3) | (_S_IREAD >> 6);
+  st->st_nlink = 1;
+  st->st_atime = st->st_mtime = st->st_ctime = unix_of(koh_vfs_ft);
+  return 0;
+}
+extern int __real_eof(int);
+int __wrap_eof(int fd) {
+  M *m = mem_fd(fd);
+  if (!m) return __real_eof(fd);
+  AcquireSRWLockShared(&m->mu); int r = m->pos >= m->size; ReleaseSRWLockShared(&m->mu);
+  return r;
+}
+/* The CRT duplicates the handle inside its DLL, so the copy is listed here after. */
+extern int __real_dup(int);
+int __wrap_dup(int fd) {
+  M *m = mem_fd(fd); int r = __real_dup(fd);
+  if (r >= 0 && m) mem_put((HANDLE)_get_osfhandle(r), m);
+  return r;
+}
+extern int __real_dup2(int, int);
+int __wrap_dup2(int a, int b) {
+  M *m = mem_fd(a), *old = a == b ? 0 : mem_take((HANDLE)_get_osfhandle(b));
+  HANDLE was = old ? (HANDLE)_get_osfhandle(b) : 0;
+  int r = __real_dup2(a, b);
+  if (r < 0 && old) mem_put(was, old);
+  if (old) mem_unref(old);
+  if (r >= 0 && m && a != b) mem_put((HANDLE)_get_osfhandle(b), m);
+  return r;
+}

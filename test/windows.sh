@@ -99,11 +99,24 @@ for d in "$STAGE"/*/; do
   fi
 done
 
-# KOH_CACHE: the vfs app again, extracting into a cache and then reading from it, with the times of each.
+# KOH_EXTRACT: the vfs app again, each read through a temp file as before memory reads, with both times.
+if wanted vfs && [ -f "$OUT/vfs.exe" ]; then
+  ok=1; times=""
+  for run in memory extract; do
+    s=$(date +%s%N); KOH_EXTRACT=$([ $run = extract ] && echo 1) "$OUT/vfs.exe" >"$OUT/vfs-$run.log" 2>&1 || ok=0
+    times="$times $run $((($(date +%s%N) - s) / 1000000)) ms"
+    diff -q --strip-trailing-cr "$K/test/apps/vfs/koh.expect" "$OUT/vfs-$run.log" >/dev/null || ok=0
+  done
+  if [ "$ok" = 1 ]; then PASS=$((PASS+1)); row vfs-extract ok "$times"
+  else FAIL=$((FAIL+1)); row vfs-extract FAIL "$times"; tail -n 5 "$OUT"/vfs-memory.log "$OUT"/vfs-extract.log; fi
+fi
+
+# KOH_CACHE: the vfs app again, extracting into a cache and then reading from it, with the times of each. Only
+# what's extracted goes there, so this extracts every read.
 if wanted vfs && [ -f "$OUT/vfs.exe" ]; then
   c="$OUT/koh-cache"; rm -rf "$c"; ok=1; times=""
   for run in fill hit; do
-    s=$(date +%s%N); KOH_CACHE="$(cygpath -w "$c")" "$OUT/vfs.exe" >"$OUT/vfs-cache-$run.log" 2>&1 || ok=0
+    s=$(date +%s%N); KOH_EXTRACT=1 KOH_CACHE="$(cygpath -w "$c")" "$OUT/vfs.exe" >"$OUT/vfs-cache-$run.log" 2>&1 || ok=0
     times="$times $run $((($(date +%s%N) - s) / 1000000)) ms"
     diff -q --strip-trailing-cr "$K/test/apps/vfs/koh.expect" "$OUT/vfs-cache-$run.log" >/dev/null || ok=0
   done

@@ -1,18 +1,30 @@
 #!/bin/bash
 # Broker and client features trace.sh's workload never touches: what tree shaking could break.
 # usage: unseen.sh <dir with broker and client>
+# Fails if any check fails or the broker logs a load error.
+# Optional env, as for examples/pact_broker/roundtrip.sh:
+#   PLATFORM  image platform, for when the daemon's default doesn't match the binaries
+#   NETWORK   docker network to reach the broker on, for when this script runs in a container itself
+#   SUFFIX    added to container and image names, so jobs sharing a daemon don't collide
 set -u
-# Optional env: SUFFIX, added to container and image names, so jobs sharing a daemon don't collide.
-OUT=$1; K=$(cd "$(dirname "$0")/.." && pwd); EX=$K/examples/pact_broker; N=koh-un${SUFFIX:-}
+OUT=${1:?usage: unseen.sh <dir with broker and client>}; K=$(cd "$(dirname "$0")/.." && pwd); EX=$K/examples/pact_broker; N=koh-un${SUFFIX:-}
 PACT=GettingStartedOrderWeb-GettingStartedOrderApi.json; C=GettingStartedOrderWeb; P=GettingStartedOrderApi; B=http://localhost:9292
 docker rm -f $N >/dev/null 2>&1
-docker build -q -f $K/docker/Dockerfile.out --build-arg APP=broker -t $N-broker "$OUT" >/dev/null
-docker build -q -f $K/docker/Dockerfile.out --build-arg APP=client -t $N-client0 "$OUT" >/dev/null
-printf 'FROM %s\nCOPY %s /pacts/\n' $N-client0 $PACT | docker build -q -f - -t $N-client "$EX" >/dev/null
-docker run -d --name $N -p 127.0.0.1::9292 --tmpfs /tmp --tmpfs /data -e PACT_BROKER_DATABASE_NAME=/data/b.sqlite3 $N-broker >/dev/null
-H=http://$(docker port $N 9292 | head -1)          # a free port each run
-for _ in $(seq 1 300); do curl -fs -o /dev/null $H/diagnostic/status/heartbeat && break; sleep .1; done
-cl() { docker run --rm --network container:$N --tmpfs /tmp $N-client "$@" --broker-base-url $B; }
+PA=${PLATFORM:+--platform $PLATFORM}
+docker build -q $PA -f $K/docker/Dockerfile.out --build-arg APP=broker -t $N-broker "$OUT" >/dev/null || exit 1
+docker build -q $PA -f $K/docker/Dockerfile.out --build-arg APP=client -t $N-client0 "$OUT" >/dev/null || exit 1
+printf 'FROM %s\nCOPY %s /pacts/\n' $N-client0 $PACT | docker build -q $PA -f - -t $N-client "$EX" >/dev/null || exit 1
+if [ -n "${NETWORK:-}" ]; then
+  # The broker joins the network this script runs on, and is called by name.
+  docker run -d $PA --name $N --network "$NETWORK" --tmpfs /tmp --tmpfs /data -e PACT_BROKER_DATABASE_NAME=/data/b.sqlite3 $N-broker >/dev/null || exit 1
+  H=http://$N:9292
+else
+  docker run -d $PA --name $N -p 127.0.0.1::9292 --tmpfs /tmp --tmpfs /data -e PACT_BROKER_DATABASE_NAME=/data/b.sqlite3 $N-broker >/dev/null || exit 1
+  H=http://$(docker port $N 9292 | head -1)          # a free port each run
+fi
+up=0; for _ in $(seq 1 300); do curl -fs -o /dev/null $H/diagnostic/status/heartbeat && { up=1; break; }; sleep .1; done
+[ $up = 1 ] || { echo "FAIL  broker never answered at $H"; docker logs $N 2>&1 | tail -20 | cut -c1-200; docker rm -f $N >/dev/null; exit 1; }
+cl() { docker run --rm $PA --network container:$N --tmpfs /tmp $N-client "$@" --broker-base-url $B; }
 PASS=0; FAILS=0
 t() { local name=$1; shift; if o=$("$@" 2>&1); then PASS=$((PASS+1)); else FAILS=$((FAILS+1)); echo "FAIL  $name: $(echo "$o" | grep -m1 -E 'LoadError|cannot load|Error|error' | cut -c1-150)"; fi; }
 get() { curl -fs -o /dev/null -H "Accept: $2" "$H$1"; }
@@ -45,3 +57,4 @@ e=$(docker logs $N 2>&1 | grep -cE 'LoadError|cannot load')
 docker logs $N 2>&1 | grep -E 'LoadError|cannot load' | sort -u | head -8 | cut -c1-170
 docker rm -f $N >/dev/null
 echo "unseen: $PASS passed, $FAILS failed, $e load errors in broker log"
+[ $FAILS = 0 ] && [ $e = 0 ]

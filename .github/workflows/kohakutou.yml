@@ -83,7 +83,10 @@ jobs:
           docker run --rm --platform "$PLATFORM" --tmpfs /tmp "koh-pactffi$SUFFIX" roundtrip /bin
 
       - name: Unseen features
-        run: bash experiments/unseen.sh out
+        run: |
+          NETWORK=$(docker inspect "$(hostname)" --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' 2>/dev/null || true)
+          export NETWORK
+          bash experiments/unseen.sh out
 
       - name: Examples and tests
         run: |

@@ -111,7 +111,8 @@ module Kohakutou
       @rows.each_with_index do |(path, file), i|
         next if @raw[path] || File.size(file).zero?
         begin
-          File.link(file, "#{src}/#{i}")
+          # The resolved path, as Linux links a symlink itself, and a relative one would dangle from src.
+          File.link(File.realpath(file), "#{src}/#{i}")
         rescue SystemCallError
           FileUtils.cp(file, "#{src}/#{i}")
         end

@@ -26,6 +26,11 @@ On Windows the same surface is covered through kernel32 imports (`CreateFileW`, 
     a child inheriting it across `exec`) first makes it a real file in the same descriptor: an unlinked,
     sealed memfd on Linux, an unlinked temp file on macOS,
   - `fopen`, whose reads the C library makes itself, gets the real file from the start,
+  - on Windows, `CreateFileW` and `_wopen` of a packed file read from memory too. The handle is a placeholder, the
+    executable opened with `FILE_READ_ATTRIBUTES` only, so an unwrapped `ReadFile` fails with access denied.
+    `ReadFile` (with or without an `OVERLAPPED` offset), `SetFilePointer(Ex)`, `GetFileSize(Ex)`, the lock calls,
+    `DuplicateHandle`, the CRT's `_read`, `_lseeki64`, `_close`, `fstat64`, `eof`, `dup` and `dup2` answer for it.
+    `_wfopen` and `CreateFileMapping` still extract a temp file, as do opens with `KOH_EXTRACT=1`,
   - device and inode come from the placeholder or the backing file, not the original,
   - modification times come from the binary, for every virtual entry.
 - Directories behave as a normal read-only directory: `telldir`, `seekdir`, `rewinddir`,
@@ -39,12 +44,14 @@ On Windows the same surface is covered through kernel32 imports (`CreateFileW`, 
 
 ## Windows extraction cache
 
-Each open of a packed file on Windows writes it to a temp file that goes when it closes, except that the 16 most
+Only what still extracts (`_wfopen`, a mapping, or every open with `KOH_EXTRACT=1`) uses this. Each such open
+writes a temp file that goes when it closes, except that the 16 most
 recently written are held open, so opening one again reopens that file rather than writing it again. `KOH_CACHE=<dir>` writes
 each file once instead, into `<dir>\koh-<crc>-<size>\`, named by the checksum and size the packer stored, so a
 new pack never reads an old one's files. A file is written under a temp name and renamed into place, so another
 process reading the cache sees all of it or none. It's opt in, as it leaves the packed code on disk; delete the
-directory to clear it. `test/windows.sh` runs the vfs app through it twice and prints both times.
+directory to clear it. `test/windows.sh` runs the vfs app through it twice with `KOH_EXTRACT=1` and prints both
+times, and runs it once from memory and once extracting, against the same expected output.
 
 ## Intentionally not covered
 
@@ -60,6 +67,9 @@ directory to clear it. `test/windows.sh` runs the vfs app through it twice and p
   past that point becomes a dangling pointer, as it would for a real directory.
 - On Windows, no `telldir`/`seekdir`/`readdir_r` wrapper exists at the kernel32 level
   because the CRT provides them.
+- On Windows, a memory handle a child process inherits is the bare placeholder there, so its reads fail. The
+  CRT's own `_fstat64`, `_filelength` and `_tell`, called directly rather than through `fstat64`, see the
+  executable's size.
 
 ## What is still missing
 

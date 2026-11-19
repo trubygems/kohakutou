@@ -172,7 +172,7 @@ Every platform does the same four things in a different way.
 | **Ruby** | Static musl, Alpine 3.22 | Static libruby, libraries built from pinned source | Static, MSYS2 CLANGARM64 |
 | **Where the database lives** | Appended to the ELF, read through `/proc/self/exe` | `__KOH,__db` Mach-O section | `.kohdb` PE section |
 | **How calls are intercepted** | `--wrap` on libc | Defines the libc symbols, uses `dlsym(RTLD_NEXT)` | lld `--wrap=__imp_X` on kernel32 imports |
-| **An opened file is read** | From memory, or a sealed `memfd` once the kernel must read it | From memory, or an unlinked temp file once the kernel must read it | From a `FILE_FLAG_DELETE_ON_CLOSE` temp file, the last 16 reused |
+| **An opened file is read** | From memory, or a sealed `memfd` once the kernel must read it | From memory, or an unlinked temp file once the kernel must read it | From memory; `_wfopen` and mappings from a `FILE_FLAG_DELETE_ON_CLOSE` temp file, the last 16 reused |
 | **Keeping libraries apart** | `ld -r`, `objcopy --keep-global-symbols` | `ld -r -exported_symbols_list` | 132 clashing symbols renamed on Ruby's side |
 | **`fork`** | Stress tested | Not stress tested | Not available |
 
@@ -320,8 +320,8 @@ runner and the `tr-test` VM (attempts 259 and 263–267), and never on `win11` c
 **In the VFS**
 
 - On Windows there are still fixed limits, of 4096 on paths and on fake handles.
-- On Windows, each packed file opened is still written to a temp file, though the last 16 are reused and
-  `KOH_CACHE` keeps them across runs.
+- On Windows, `_wfopen` and mappings of a packed file still write it to a temp file, though the last 16 are
+  reused and `KOH_CACHE` keeps them across runs. Other opens read from memory.
 - On Linux and macOS, `fopen` and a descriptor the kernel must read (a dup, a lock, `sendfile`, one a child
   inherits) still get a whole copy. See "How opens stopped copying".
 
@@ -437,7 +437,7 @@ same code.
       Ruby writes it on pack and both runtime and Windows stubs verify it before use. `test/apps/corrupt`
       covers a file cut short; in-place byte changes now fail with a clear message.
 - [x] Close the VFS gaps (`seekdir`, `telldir`, `readdir_r`) on Linux and macOS, and write down what the VFS promises.
-- [ ] Run `test/` on Windows and `experiments/unseen.sh` in CI, both listed below.
+- [x] Run `test/` on Windows and `experiments/unseen.sh` in CI, both listed below.
 
 **2. Layered build images and caches**
 
@@ -601,7 +601,7 @@ the round trips and the tests, plus about 2 minutes of MSYS2 setup on Windows.
 
 Small jobs that make the existing results more trustworthy.
 
-- [ ] Run `experiments/unseen.sh` in CI. It's Docker-based, so Linux only until it's ported.
+- [x] Run `experiments/unseen.sh` in CI. It's Docker-based, so Linux only until it's ported.
 - [ ] Add native x86-64 Linux, as it has only run under emulation.
 - [x] Try `pg` with static libpq on Linux, macOS and Windows, see [`examples/pg`](../examples/pg).
 - [x] Make `mkdir`, `rmdir`, `unlink` and `rename` return `EROFS` from the VFS deliberately, and reading a

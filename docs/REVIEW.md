@@ -14,20 +14,12 @@ From a full read of `rosetta` after every row went green, since merged to `main`
 
 ### Performance
 
-- Windows still writes each packed file opened for reading to a temp file, though it reopens the last 16 rather than
-  writing them again, and `KOH_CACHE` keeps them across runs. Spike 4 would help here most.
-
-### Maintainability
-
-- The extension-linking loop exists three times in shell and reads mkmf Makefiles with `sed`. Stage C: `koh exts`
-  (C1) does the same in Ruby, tested in `test/exts_test.rb`, and the C2 shadow run agrees with every platform's
-  loop. C3, switching the builds over, is next (`docs/PLAN-outstanding.md`).
+- Windows `_wfopen` and `CreateFileMapping` of a packed file still write it to a temp file, though the last 16 are
+  reopened rather than written again, and `KOH_CACHE` keeps them across runs.
 
 ### Tests, CI and release
 
 - The Windows x64 release is wired up but hasn't run end to end yet.
-- `experiments/unseen.sh`'s 11 `curl` checks of the broker fail on CI without failing the job: they call
-  `127.0.0.1` from inside the job's container, where the published port isn't. `roundtrip.sh`'s `NETWORK` is the fix.
 
 ### By design
 
@@ -46,20 +38,33 @@ From a full read of `rosetta` after every row went green, since merged to `main`
 2. Done: zstd -19 with a 110 KB dictionary trained on the files being packed, in place of per-file deflate. The
    packer runs the `zstd` command (`KOH_ZSTD`) and falls back to deflate without one; runtimes link only the decoder
    (with no legacy formats on macOS). On macOS arm64 the Rails binary is 1.26 MB smaller than with deflate (22.6
-   against 23.9 MB) and starts in 331 ms against 362. Packing takes about 5 s rather than 0.4 s.
+   against 23.9 MB) and starts in 331 ms against 362. Packing Rails takes 2.5 s, compressing in parallel, rather
+   than 0.4 s with deflate.
 3. Precompiled ISeqs in the archive (measured 140 to 63 ms on Rails, see SPIKE.md). Assessed: ISeq binaries carry
    Ruby's version, word size and endianness, not the platform, and `load_from_binary` raises on a mismatch, so a
    `load_iseq` hook in `__boot.rb` can fall back to compiling. The packer can only write them when its Ruby is the
    runtime's exact build, which cross-packing isn't; compiling on first run into `KOH_CACHE` avoids that and
    needs no format change. 7.3 MB more per Rails database if packed, so opt-in either way.
-4. Opt-in extraction cache keyed by archive hash, for whatever still needs a real file. Windows reads have it, as
-   `KOH_CACHE` (see `docs/VFS.md`). On Linux and macOS reads and private `mmap`s come from memory, so only a
-   descriptor the kernel must read (a dup, a lock, `sendfile`, an inherited one) and `fopen` would use it.
+4. Opt-in extraction cache keyed by archive hash, for whatever still needs a real file. Windows has it, as
+   `KOH_CACHE` (see `docs/VFS.md`), now used only by `_wfopen`, mappings and `KOH_EXTRACT=1`. Every platform reads
+   from memory otherwise, so on Linux and macOS only a descriptor the kernel must read (a dup, a lock, `sendfile`,
+   an inherited one) and `fopen` would use it.
 5. Differential VFS fuzzing against a real directory, which would have caught the inode and device mismatches fixed
    below. Done as a differential check in `test/apps/vfs`, over a fixed seed's respellings of the tree's paths.
 
 Native cross builds for x86-64 were dropped: both x86-64 targets build natively (macOS without Xcode, Windows
 in MSYS2 CLANG64 under Prism), and the llvm-mingw path and its `x64-pins` were removed.
+
+## Resolved, 2026-11-18
+
+- Windows serves `CreateFileW` and `_wopen` reads of a packed file from memory, through a placeholder handle (the
+  executable opened for attributes only) that Ruby's `ReadFile`, seek, size, lock, duplicate, `fstat` and CRT
+  descriptor calls answer for. `KOH_EXTRACT=1` turns it off.
+- C3: the three `build.sh` files call `koh exts` and source its `.exts.rsp` in place of their own loops, and the
+  C2 shadow diff is gone.
+- `experiments/unseen.sh` takes `NETWORK`, as `roundtrip.sh` does, so its broker checks reach the broker from
+  inside the CI container, and it fails the job on any failed check.
+- zstd packing compresses files in parallel: Rails packs in 2.5 s rather than 5.2, to the same bytes.
 
 ## Resolved, 2026-11-17
 

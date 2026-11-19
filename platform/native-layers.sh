@@ -80,9 +80,9 @@ inputs() {
     *-gems)
       files $D/install-gems.sh platform/hold-gems.sh ;;
     macos-runtime)
-      files exe lib runtime platform/macos/build.sh platform/macos/build-runtime.sh platform/build-tool.sh platform/shadow-exts.sh ;;
+      files exe lib runtime platform/macos/build.sh platform/macos/build-runtime.sh platform/build-tool.sh ;;
     windows-runtime)
-      files exe lib runtime platform/windows/build.sh platform/windows/build-runtime.sh platform/windows/stub.c platform/windows/vfs.c platform/windows/msvcshim.c platform/build-tool.sh platform/shadow-exts.sh ;;
+      files exe lib runtime platform/windows/build.sh platform/windows/build-runtime.sh platform/windows/stub.c platform/windows/vfs.c platform/windows/msvcshim.c platform/build-tool.sh ;;
   esac
 }
 

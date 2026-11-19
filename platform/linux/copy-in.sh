@@ -9,7 +9,7 @@ T=$(mktemp -d); R=""
 trap 'rm -rf "$T"; [ -z "$R" ] || docker rm -f "$R" >/dev/null 2>&1 || true' EXIT
 mkdir -p "$T/koh/platform"
 cp -R "$K/exe" "$K/lib" "$K/runtime" "$T/koh/"
-cp -R "$K/platform/linux" "$K/platform/hold-gems.sh" "$K/platform/shadow-exts.sh" "$T/koh/platform/"
+cp -R "$K/platform/linux" "$K/platform/hold-gems.sh" "$T/koh/platform/"
 docker cp -q "$T/koh" "$C:/koh"
 if [ -n "${KOH_IMAGE_RUNTIME:-}" ]; then
   # The image has no command to run, and docker create only needs one named.

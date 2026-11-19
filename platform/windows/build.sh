@@ -18,7 +18,6 @@ unset GEM_HOME GEM_PATH RUBYOPT RUBYLIB
 # A runner may point these at a file only its own shell can see; this MSYS2 has its own /tmp and its own CA bundle.
 unset SSL_CERT_FILE CURL_CA_BUNDLE
 . "$(cygpath -u "$HERE")/env.sh"
-. "$(cygpath -u "$K")/platform/shadow-exts.sh"
 export PATH=$(cygpath -u "$M")/ruby/bin:$KOH_PATH:/usr/bin:$PATH
 set -e
 set -x
@@ -41,45 +40,11 @@ $CC -O2 -Wall -c $HERE/vfs.c -o $W/vfs.o
 # Every __wrap_ that vfs.c defines, as on Linux, so a new wrapper can't be left out of the link.
 WRAPS=$(llvm-nm -g $W/vfs.o | sed -n 's/.* [TD] __wrap_\(.*\)/-Wl,--wrap=\1/p' | LC_ALL=C sort | tr '\n' ' ')
 [ -n "$WRAPS" ] || { echo "vfs.o defines no wrappers"; exit 1; }
-drop_stdlib_ext() {
-  sym=$(sed -n "s#.*init(\(Init_[A-Za-z0-9_]*\), \"$1\").*#\1#p" $W/extinit.c)
-  [ -n "$sym" ] || return 0
-  sed -i "/init($sym, /d" $W/extinit.c
-  for a in $ALLA; do if llvm-nm -g $a 2>/dev/null | grep -q " T $sym\$"; then ALLA=$(echo " $ALLA " | sed "s# $a # #"); fi; done
-  echo "gem replaces stdlib: $1"
-}
 build_app() {
-  name=$1; app=$A/$1; EXTA=""; REG=""; DECL=""; GEMLIBS=""; : > $W/$name.skip
-  cp ext/extinit.c $W/extinit.c
-  ALLA=$(find ext -name '*.a' | sort | tr '\n' ' ')
-  for g in $($PACK closure $M/gems $(cat $app/koh.gems) | tr -d '\r'); do  # Ruby's puts writes CRLF here
-    [ -d $M/gems/gems/$g/ext ] || continue
-    for conf in $(find $M/gems/gems/$g/ext -name extconf.rb | grep -vE '/ext/.*/(ports|tmp)/' | LC_ALL=C sort); do
-      d=$(dirname $conf)
-      if [ ! -f "$d/Makefile" ]; then echo "extconf $g $conf"; ( cd "$d" && ruby extconf.rb ) || { echo "extconf failed: $d"; exit 1; }; fi
-      T=$(sed -n 's/^TARGET = //p' $d/Makefile); P=$(sed -n 's#^target_prefix = /\{0,1\}##p' $d/Makefile)
-      [ -n "$T" ] || { echo "no native code on Windows: $g"; continue; }  # nio4r has a pure Ruby engine and a dummy Makefile
-      if [ "$T" = prism ]; then echo "stdlib keeps: $g"; echo "$g" >> $W/$name.skip; continue; fi
-      drop_stdlib_ext "${P:+$P/}$T"
-      LIB=$(echo "${P:+$P/}$T" | tr / _)
-      ( cd $d && make -j"$(nproc 2>/dev/null || echo 4)" ARCH_FLAG="$STATIC_DEFS" >$W/make.log 2>&1 ) || { tail -30 $W/make.log; echo "make failed: $d"; exit 1; }
-      ( cd $d && rm -f $W/gem_$LIB.a && llvm-ar rcs $W/gem_$LIB.a $(sed -n 's/^OBJS = //p' Makefile) )
-      EXTA="$EXTA $W/gem_$LIB.a"
-      for tok in $(sed -n 's/^LIBS = //p' $d/Makefile); do
-        case "$tok" in '-l$('*|-llib*) ;; *.a|-l*) case " $GEMLIBS " in *" $tok "*) ;; *) GEMLIBS="$GEMLIBS $tok" ;; esac ;; esac
-      done
-      F=$T.so; [ -n "$P" ] && F=$P/$T.so
-      DECL="$DECL void Init_$T(void);"; REG="$REG ruby_init_ext(\"$F\", Init_$T);"
-      echo "static ext: $F"
-    done
-  done
-  # A static library's own dependencies aren't in the gem's Makefile, so an app lists them in koh.libs.windows or koh.libs.
-  libs=$app/koh.libs.windows; [ -f $libs ] || libs=$app/koh.libs
-  [ ! -f $libs ] || GEMLIBS="$GEMLIBS $(eval echo "$(tr -d '\r' < $libs | grep -v '^#')")"
-
-  echo "gem libs:$GEMLIBS"
-  printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void koh_register_static_exts(void){%s}\n' "$DECL" "$REG" > $W/static_exts.h
-  shadow_exts "$PACK" $W $name windows $app $M/gems "$RB"
+  name=$1; app=$A/$1
+  # Builds the gems' extensions and writes extinit.c, static_exts.h, $name.skip and ALLA, EXTA and GEMLIBS.
+  KOH_LIBDIR=${KOH_LIBDIR:-} STATIC_DEFS="$STATIC_DEFS" $PACK exts --gems $M/gems --app $app --work $W --ruby-build "$RB" --os windows --name $name
+  . $W/$name.exts.rsp
   $CC -O2 $INC -c $W/extinit.c -o $W/extinit.o
   $CC -O2 $INC -c $HERE/stub.c -o $W/stub.o
   DLOBJ=""; DLWRAP=""; DLLIBS=""; RENAMED=""

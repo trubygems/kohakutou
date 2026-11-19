@@ -17,7 +17,7 @@
 # KOH_RUNTIME_ONLY=1 links a section of zeros instead of a packed app, for lib/kohakutou/macho.rb to replace. See
 # build-runtime.sh.
 K=$(cd "$(dirname "$0")/../.." && pwd); A=${KOH_APPS:-$K/examples/pact_broker}; PACK="ruby $K/exe/koh"
-. "$K/platform/macos/env.sh"; . "$K/platform/shadow-exts.sh"; D=$M/deps; RB=$M/ruby-$V
+. "$K/platform/macos/env.sh"; D=$M/deps; RB=$M/ruby-$V
 PACK_OPTS="--skip-ext bundle,dylib"
 [ "${KOH_TRIM-1}" != 1 ] || PACK_OPTS="$PACK_OPTS --trim"
 [ "${KOH_Z-1}" != 1 ] || PACK_OPTS="$PACK_OPTS --compress"
@@ -33,13 +33,6 @@ RUBYARCH=$(ruby -e 'print RbConfig::CONFIG["arch"]')
 INC="-I$RB -I$RB/include -I$RB/.ext/include/$RUBYARCH -I$RB/include/ruby -I$D/include -I$W"
 $CLANG -arch $ARCH -O2 -Wall -c $K/runtime/vfs.c -o $W/vfs.o -I$D/include
 nm -gU $W/vfs.o | sed -n 's/.* T _\([^$]*\).*/\1/p' | LC_ALL=C sort -u > $W/vfs.names
-drop_stdlib_ext() {
-  sym=$(sed -n "s#.*init(\(Init_[A-Za-z0-9_]*\), \"$1\").*#\1#p" $W/extinit.c)
-  [ -n "$sym" ] || return 0
-  sed -i '' "/init($sym, /d" $W/extinit.c
-  for a in $ALLA; do if nm -g $a 2>/dev/null | grep -q " T _$sym\$"; then ALLA=$(echo " $ALLA " | sed "s# $a # #"); fi; done
-  echo "gem replaces stdlib: $1"
-}
 # A binary that would break on the macOS it claims to support fails here, on this newer machine, rather than for a user.
 # - ld only warns about an object built for a newer macOS. A prebuilt library's objects carry the target its authors chose,
 #   which this build can't change, so those are named and let through, and that binary doesn't reach back as far.
@@ -56,45 +49,12 @@ check_target() {
   FOREIGN=$(otool -L $M/out/$1 | tail -n +2 | awk '{print $1}' | grep -E -v '^(/usr/lib/|/System/Library/)' || true; otool -L $M/out/$1 | grep lzma || true)
   [ -z "$FOREIGN" ] || { echo "$FOREIGN"; echo "$1 links libraries that aren't on every Mac"; exit 1; }
 }
-# Adds a library once. -lX becomes $KOH_LIBDIR/libX.a when that exists, so a dylib of the same name can't win.
-add_lib() {
-  t=$1
-  case "$t" in -l*) [ ! -f "$KOH_LIBDIR/lib${t#-l}.a" ] || t=$KOH_LIBDIR/lib${t#-l}.a ;; esac
-  case " $GEMLIBS " in *" $t "*) ;; *) GEMLIBS="$GEMLIBS $t" ;; esac
-}
 build_app() {
-  name=$1; app=$A/$1; EXTA=""; REG=""; DECL=""; GEMLIBS=""; : > $W/$name.skip
-  cp ext/extinit.c $W/extinit.c
-  ALLA=$(find ext -name '*.a' | sort | tr '\n' ' ')
-  for g in $($PACK closure $M/gems $(cat $app/koh.gems)); do
-    [ -d $M/gems/gems/$g/ext ] || continue
-    for conf in $(find $M/gems/gems/$g/ext -name extconf.rb | grep -vE '/ext/.*/(ports|tmp)/' | LC_ALL=C sort); do
-      d=$(dirname $conf)
-      [ -f $d/Makefile ] || ( cd $d && ruby extconf.rb >/dev/null )
-      T=$(sed -n 's/^TARGET = //p' $d/Makefile); P=$(sed -n 's#^target_prefix = /\{0,1\}##p' $d/Makefile)
-      if [ "$T" = prism ]; then echo "stdlib keeps: $g"; echo "$g" >> $W/$name.skip; continue; fi
-      drop_stdlib_ext "${P:+$P/}$T"
-      LIB=$(echo "${P:+$P/}$T" | tr / _)
-      ( cd $d && make -j8 >$W/make.log 2>&1 ) || { tail -30 $W/make.log; echo "make failed: $d"; exit 1; }
-      ( cd $d && rm -f $W/gem_$LIB.a && ar rcs $W/gem_$LIB.a $(sed -n 's/^OBJS = //p' Makefile) )
-      EXTA="$EXTA $W/gem_$LIB.a"
-      for tok in $(sed -n 's/^LIBS = //p' $d/Makefile); do
-        # nokogiri adds this whenever the SDK has it, though its libxml2 is built without lzma and never calls it.
-        [ "$tok" != -llzma ] || continue
-        case "$tok" in *.a|-l*) add_lib "$tok" ;; esac
-      done
-      F=$T.so; [ -n "$P" ] && F=$P/$T.so
-      DECL="$DECL void Init_$T(void);"; REG="$REG ruby_init_ext(\"$F\", Init_$T);"
-      echo "static ext: $F"
-    done
-  done
-  # A static library's own dependencies aren't in the gem's Makefile, so an app lists them in koh.libs, as on Linux.
-  libs=$app/koh.libs.macos; [ -f $libs ] || libs=$app/koh.libs
-  if [ -f $libs ]; then for tok in $(eval echo "$(grep -v '^#' $libs)"); do add_lib "$tok"; done; fi
-
-  echo "gem libs:$GEMLIBS"
-  printf '%s\nextern void ruby_init_ext(const char *, void (*)(void));\nstatic void koh_register_static_exts(void){%s}\n' "$DECL" "$REG" > $W/static_exts.h
-  shadow_exts "$PACK" $W $name macos $app $M/gems "$RB"
+  name=$1; app=$A/$1
+  # Builds the gems' extensions and writes extinit.c, static_exts.h, $name.skip and ALLA, EXTA and GEMLIBS.
+  # -lX becomes $KOH_LIBDIR/libX.a where that exists, so a dylib of the same name can't win.
+  KOH_LIBDIR=${KOH_LIBDIR:-} $PACK exts --gems $M/gems --app $app --work $W --ruby-build "$RB" --os macos --name $name
+  . $W/$name.exts.rsp
   $CLANG -arch $ARCH -O2 $INC -c $W/extinit.c -o $W/extinit.o
   $CLANG -arch $ARCH -O2 $INC -c $K/runtime/stub.c -o $W/stub.o
   DLLIBS=""; : > $W/$name.link.log

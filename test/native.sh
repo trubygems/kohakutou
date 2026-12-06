@@ -55,10 +55,15 @@ printf '%-20s %-7s %8s  %s\n' app result size ""
 for d in "$STAGE"/*/; do
   name=$(basename "$d"); d=${d%/}; log=$LOGS/$name.log
   if [ "$name" = pg ]; then
-    if [ -z "$(command -v pg_ctl || true)" ] && command -v brew >/dev/null 2>&1; then
+    # env.sh leaves only the system dirs on PATH, and Intel's Homebrew is in /usr/local. Homebrew runs without
+    # the cross-build's variables, in case it builds from source.
+    brew_bin=$(command -v brew || ls /opt/homebrew/bin/brew /usr/local/bin/brew 2>/dev/null | head -1 || true)
+    brew() { env -u CC -u AR -u RANLIB -u ARCH -u SDKROOT -u MACOSX_DEPLOYMENT_TARGET -u PKG_CONFIG_LIBDIR \
+      PATH="$(dirname "$brew_bin"):/usr/bin:/bin:/usr/sbin:/sbin" "$brew_bin" "$@"; }
+    if [ -z "$(command -v pg_ctl || true)" ] && [ -n "$brew_bin" ]; then
       formula="$(brew list --formula 2>/dev/null | grep '^postgresql@' | sort -V | tail -1 || true)"
       if [ -z "$formula" ]; then
-        brew install postgresql@17 >/dev/null 2>&1 || brew install postgresql >/dev/null 2>&1 || true
+        brew install postgresql@17 > "$LOGS/pg-brew.log" 2>&1 || { tail -20 "$LOGS/pg-brew.log"; true; }
         formula="$(brew list --formula 2>/dev/null | grep '^postgresql@' | sort -V | tail -1 || true)"
       fi
       if [ -n "$formula" ]; then
@@ -76,6 +81,7 @@ for d in "$STAGE"/*/; do
       if ! pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
         pg_ctl -D "$PGDATA" -l "$PGDATA/postgres.log" -o "-p 5432 -i" start >/dev/null 2>&1 || true
         for _ in $(seq 1 30); do pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 && break; sleep 1; done
+        pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 || tail -20 "$PGDATA/postgres.log" 2>/dev/null || true
       fi
       psql -d postgres -c "CREATE USER postgres WITH PASSWORD 'example' SUPERUSER LOGIN;" >/dev/null 2>&1 || true
       psql -d postgres -c "ALTER USER postgres WITH SUPERUSER PASSWORD 'example';" >/dev/null 2>&1 || true

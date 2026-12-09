@@ -1,7 +1,7 @@
 name: Release runtime
 
 on:
-  # Not on a commit whose message has [skip ci]: GitHub skips a tag's push run for that too.
+  # Not on a commit whose message has a skip-ci marker (skip ci in square brackets): GitHub skips the tag's push run too.
   push:
     tags: ['rel-*']
   # Collects the files and keeps them as an artifact, without releasing anything.

@@ -6,12 +6,20 @@ on:
   # Collects the files and keeps them as an artifact, without releasing anything.
   workflow_dispatch:
 
+# Where kohakutou.yml publishes layers: GHCR on GitHub, the scripts' defaults on Gitea. Reading GHCR takes the job
+# token, as a package it creates starts private.
+env:
+  KOH_LAYER_REGISTRY: ${{ startsWith(github.server_url, 'https://github.com') && format('ghcr.io/{0}/kohakutou-build', github.repository_owner) || '' }}
+  KOH_LAYER_OCI: ${{ startsWith(github.server_url, 'https://github.com') && format('ghcr.io/{0}/kohakutou-layers', github.repository_owner) || '' }}
+  KOH_LAYER_TOKEN: ${{ startsWith(github.server_url, 'https://github.com') && secrets.GITHUB_TOKEN || '' }}
+
 jobs:
   macos:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     permissions:
       contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -42,6 +50,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -86,6 +95,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      packages: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -102,7 +112,11 @@ jobs:
           merge-multiple: true
 
       - name: Collect the runtimes
-        run: bash platform/linux/release-runtime.sh collect dist
+        run: |
+          if [ -n "$KOH_LAYER_TOKEN" ]; then
+            printf '%s' "$KOH_LAYER_TOKEN" | docker login "${KOH_LAYER_REGISTRY%%/*}" -u "${{ github.repository_owner }}" --password-stdin
+          fi
+          bash platform/linux/release-runtime.sh collect dist
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.event_name == 'workflow_dispatch'

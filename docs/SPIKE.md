@@ -216,7 +216,8 @@ Parts shared by all three:
 | `KOH_RUBY_SERIES` | `4.0` | Which line of `platform/ruby-versions` to build. On Linux, a `--build-arg` of the Ruby image |
 | `KOH_MACOS_MIN` | `11.0`, `13.0` on x86-64 | The oldest macOS a macOS build targets |
 | `KOH_LAYER_SERVER` | `$GITHUB_SERVER_URL`, else `https://git.local` | The Gitea `platform/native-layers.sh` uses |
-| `KOH_LAYER_PUBLISH` | off | Build missing layers from clean and upload them, with `KOH_LAYER_USER` and `KOH_LAYER_TOKEN`. Only `main` sets it, with the `PACKAGES_TOKEN` repository secret |
+| `KOH_LAYER_OCI` | unset | An OCI repository to keep the tarballs in instead, one tag each: GitHub's CI uses `ghcr.io/<owner>/kohakutou-layers`, and its Linux images go to `ghcr.io/<owner>/kohakutou-build` through `KOH_LAYER_REGISTRY` |
+| `KOH_LAYER_PUBLISH` | off | Build missing layers from clean and upload them, with `KOH_LAYER_USER` and `KOH_LAYER_TOKEN`. Only `main` sets it, with the `PACKAGES_TOKEN` repository secret on Gitea and the job token on GitHub |
 | `KOH_LAYER_REBUILD` | off | Build every layer from clean, ignoring what's published. Uploads nothing |
 | `KOH_DEBUG` | 0 | Build a binary that runs the Ruby in `KOH_DEBUG_EVAL` and exits. Never for one you ship |
 | `KOH_TRACE` | off | At run time, print each packed file opened to stderr |

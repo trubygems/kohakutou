@@ -15,7 +15,8 @@
 # Env:
 #   PLATFORM            linux/arm64 or linux/amd64, default linux/arm64
 #   KOH_RUBY_SERIES     a series from platform/ruby-versions, default 4.0
-#   KOH_LAYER_REGISTRY  where images are published, default git.local/you54f/kohakutou-build
+#   KOH_LAYER_REGISTRY  where images are published, default git.local/you54f/kohakutou-build. GitHub's CI uses
+#                       ghcr.io/<owner>/kohakutou-build.
 #                       The host needs a dot or port, or Docker takes it for a name on Docker Hub.
 #   KOH_LAYER_PUBLISH   1 to build what's missing from clean and push it. Set only on main, where what
 #                       goes in has been reviewed, as later runs trust these images.
@@ -91,6 +92,8 @@ ensure() {
 
   local args=(--platform "$PLATFORM" --build-arg "KOH_RUBY_SERIES=$KOH_RUBY_SERIES" --build-arg "BASE=$base")
   [ -z "$PUBLISH$REBUILD" ] || args+=(--no-cache)
+  # Links a new package to this repository, as GHCR needs to give the repository's workflows access to it.
+  [ -z "$PUBLISH" ] || args+=(--label "org.opencontainers.image.source=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-you54f/kohakutou}")
   case "$layer" in
     gems-broker) args+=(-f docker/Dockerfile.gems --target broker) ;;
     gems-test) args+=(-f docker/Dockerfile.gems --target test) ;;

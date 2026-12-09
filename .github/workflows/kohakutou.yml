@@ -18,6 +18,12 @@ on:
         required: false
         default: ''
 
+# Where layers are published: GHCR on GitHub, and on Gitea its own registry, the scripts' defaults. GHCR needs the owner
+# in lower case. kohakutou-layers holds the macOS and Windows tarballs, each tag an OCI artifact of one blob.
+env:
+  KOH_LAYER_REGISTRY: ${{ startsWith(github.server_url, 'https://github.com') && format('ghcr.io/{0}/kohakutou-build', github.repository_owner) || '' }}
+  KOH_LAYER_OCI: ${{ startsWith(github.server_url, 'https://github.com') && format('ghcr.io/{0}/kohakutou-layers', github.repository_owner) || '' }}
+
 jobs:
   build-and-roundtrip:
     if: ${{ !inputs.only || inputs.only == 'linux' }}
@@ -41,17 +47,18 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      # Pulled when published, otherwise built. Only main publishes, as later runs trust these images, and only on Gitea,
-      # where the registry is: on GitHub every layer is built, as git.local can't be reached.
-      # Gitea doesn't let a job token write to a user's packages, so this takes an access token, and only here.
+      # Pulled when published, otherwise built. Only main publishes, as later runs trust these images.
+      # Gitea doesn't let a job token write to a user's packages, so there this takes an access token, and only here.
+      # On GitHub the job token reads and writes GHCR, and logs in on every run, as a package GHCR creates starts private.
       - name: Get the build images
         env:
-          KOH_LAYER_PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.server_url, 'https://github.com') && '1' || '' }}
+          KOH_LAYER_PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           KOH_LAYER_REBUILD: ${{ github.event_name == 'schedule' && '1' || '' }}
-          REGISTRY_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.server_url, 'https://github.com') && secrets.PACKAGES_TOKEN || '' }}
+          REGISTRY_TOKEN: ${{ startsWith(github.server_url, 'https://github.com') && secrets.GITHUB_TOKEN || (github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.PACKAGES_TOKEN || '') }}
         run: |
-          if [ -n "$KOH_LAYER_PUBLISH" ]; then
-            printf '%s' "$REGISTRY_TOKEN" | docker login git.local -u "${{ github.repository_owner }}" --password-stdin
+          if [ -n "$REGISTRY_TOKEN" ]; then
+            registry=${KOH_LAYER_REGISTRY:-git.local/}
+            printf '%s' "$REGISTRY_TOKEN" | docker login "${registry%%/*}" -u "${{ github.repository_owner }}" --password-stdin
           fi
           docker/layers.sh ensure gems-broker gems-test runtime >> "$GITHUB_ENV"
 
@@ -136,10 +143,10 @@ jobs:
       # Fetched when published, otherwise built. Only main publishes, as later runs trust these layers.
       - name: Get Ruby, gems and the runtime
         env:
-          KOH_LAYER_PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.server_url, 'https://github.com') && '1' || '' }}
+          KOH_LAYER_PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           KOH_LAYER_REBUILD: ${{ github.event_name == 'schedule' && '1' || '' }}
           KOH_LAYER_USER: ${{ github.repository_owner }}
-          KOH_LAYER_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.server_url, 'https://github.com') && secrets.PACKAGES_TOKEN || '' }}
+          KOH_LAYER_TOKEN: ${{ startsWith(github.server_url, 'https://github.com') && secrets.GITHUB_TOKEN || (github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.PACKAGES_TOKEN || '') }}
         run: bash platform/native-layers.sh ensure runtime
 
       - name: Build the binaries
@@ -229,10 +236,10 @@ jobs:
       # Fetched when published, otherwise built. Only main publishes, as later runs trust these layers.
       - name: Get Ruby and gems
         env:
-          KOH_LAYER_PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.server_url, 'https://github.com') && '1' || '' }}
+          KOH_LAYER_PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           KOH_LAYER_REBUILD: ${{ github.event_name == 'schedule' && '1' || '' }}
           KOH_LAYER_USER: ${{ github.repository_owner }}
-          KOH_LAYER_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.server_url, 'https://github.com') && secrets.PACKAGES_TOKEN || '' }}
+          KOH_LAYER_TOKEN: ${{ startsWith(github.server_url, 'https://github.com') && secrets.GITHUB_TOKEN || (github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.PACKAGES_TOKEN || '') }}
         run: bash platform/native-layers.sh ensure runtime
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

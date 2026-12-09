@@ -22,6 +22,9 @@
 #   KOH_WORK            as the build scripts take it
 #   KOH_MACOS_MIN       as env.sh takes it, and part of the key
 #   KOH_LAYER_SERVER    the Gitea to use, default $GITHUB_SERVER_URL, else https://git.local
+#   KOH_LAYER_OCI       an OCI repository to use instead of Gitea, such as ghcr.io/trubygems/kohakutou-layers. Each
+#                       layer is a tag there, holding the tarball as its one blob. KOH_LAYER_TOKEN, when set, is used
+#                       for reading too, as a package GHCR creates starts private.
 #   KOH_LAYER_PUBLISH   1 to build what's missing from clean and upload it, with KOH_LAYER_USER and KOH_LAYER_TOKEN. Set
 #                       only on main, where what goes in has been reviewed, as later runs trust these tarballs.
 #   KOH_LAYER_REBUILD   1 to build every layer from clean and ignore what's published, which finds an input missing from
@@ -32,6 +35,7 @@ cd "$(dirname "$0")/.."
 
 PUBLISH=${KOH_LAYER_PUBLISH:-}; REBUILD=${KOH_LAYER_REBUILD:-}
 SERVER=${KOH_LAYER_SERVER:-${GITHUB_SERVER_URL:-https://git.local}}
+OCI=${KOH_LAYER_OCI:-}
 OWNER=${GITHUB_REPOSITORY_OWNER:-you54f}
 
 die() { echo "$*" >&2; exit 1; }
@@ -93,6 +97,73 @@ key() {
 
 url() { echo "$SERVER/api/packages/$OWNER/generic/kohakutou-layers/$1-$S-$PLATFORM-$2/$1.tar.gz"; }
 
+# --- KOH_LAYER_OCI: the registry's HTTP API, with curl, so no runner needs another tool ---------------------------
+OCI_HOST=${OCI%%/*}; OCI_REPO=${OCI#*/}; OCI_TOKEN=""
+EMPTY_DIGEST=sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a  # of {}, the OCI empty config
+
+tag() { echo "$1-$S-$PLATFORM-$2"; }
+
+# A bearer token for the repository, from the registry's token endpoint: anonymous without KOH_LAYER_TOKEN.
+oci_token() {
+  [ -z "$OCI_TOKEN" ] || return 0
+  local scope=pull
+  [ -z "$PUBLISH" ] || scope=pull,push
+  local url="https://$OCI_HOST/token?service=$OCI_HOST&scope=repository:$OCI_REPO:$scope"
+  if [ -n "${KOH_LAYER_TOKEN:-}" ]; then
+    OCI_TOKEN=$(printf 'user = "%s:%s"\n' "${KOH_LAYER_USER:-$OWNER}" "$KOH_LAYER_TOKEN" | curl -sS -K - --connect-timeout 10 "$url")
+  else
+    OCI_TOKEN=$(curl -sS --connect-timeout 10 "$url")
+  fi
+  OCI_TOKEN=$(printf '%s' "$OCI_TOKEN" | sed -n 's/.*"token" *: *"\([^"]*\)".*/\1/p')
+  [ -n "$OCI_TOKEN" ] && return
+  # Anonymously, a repository that isn't there yet has no token, and then nothing is published.
+  [ -z "$PUBLISH" ] || die "$OCI_HOST gave no token to push to $OCI_REPO"
+  echo "warning: $OCI_HOST gave no token for $OCI_REPO, so treating every layer as not published" >&2
+  OCI_TOKEN=none
+}
+
+# curl against the registry. The token goes on stdin, as arguments can be read from the process list.
+oci() {
+  oci_token
+  printf 'header = "Authorization: Bearer %s"\n' "$OCI_TOKEN" | curl -sS -K - --connect-timeout 10 "$@"
+}
+
+oci_published() {  # layer key: prints the tarball's checksum, or nothing
+  local code
+  code=$(oci -o "$TMP/manifest" -w '%{http_code}' -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+    "https://$OCI_HOST/v2/$OCI_REPO/manifests/$(tag "$1" "$2")" || true)
+  case "$code" in
+    200) tr -d ' \n' < "$TMP/manifest" | sed -n 's/.*"layers":\[{[^]]*"digest":"sha256:\([0-9a-f]*\)".*/\1/p' ;;
+    404) ;;
+    *) echo "warning: $OCI_HOST answered $code for $1, so treating it as not published" >&2 ;;
+  esac
+}
+
+oci_blob() {  # file digest: uploads the blob, in one request after opening the upload
+  local location code
+  code=$(oci -X POST -D "$TMP/headers" -o "$TMP/response" -w '%{http_code}' "https://$OCI_HOST/v2/$OCI_REPO/blobs/uploads/")
+  [ "$code" = 202 ] || { cat "$TMP/response" >&2; die "opening an upload got $code"; }
+  location=$(tr -d '\r' < "$TMP/headers" | sed -n 's/^[Ll]ocation: *//p' | tail -1)
+  case "$location" in /*) location=https://$OCI_HOST$location ;; esac
+  case "$location" in *\?*) location="$location&digest=$2" ;; *) location="$location?digest=$2" ;; esac
+  code=$(oci -X PUT -H 'Content-Type: application/octet-stream' --data-binary "@$1" -o "$TMP/response" -w '%{http_code}' "$location")
+  [ "$code" = 201 ] || { cat "$TMP/response" >&2; die "uploading $2 got $code"; }
+}
+
+oci_upload() {  # tarball layer key checksum
+  local size code
+  size=$(wc -c < "$1" | tr -d ' ')
+  printf '{}' > "$TMP/empty"
+  oci_blob "$TMP/empty" "$EMPTY_DIGEST"
+  oci_blob "$1" "sha256:$4"
+  # The manifest last, as its tag is what says a layer is there. The source links a new package to this repository.
+  printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","artifactType":"application/vnd.kohakutou.layer.v1+tar","config":{"mediaType":"application/vnd.oci.empty.v1+json","digest":"%s","size":2},"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar+gzip","digest":"sha256:%s","size":%s,"annotations":{"org.opencontainers.image.title":"%s.tar.gz"}}],"annotations":{"org.opencontainers.image.source":"%s"}}' \
+    "$EMPTY_DIGEST" "$4" "$size" "$2" "${KOH_LAYER_SOURCE:-${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-$OWNER/kohakutou}}" > "$TMP/manifest"
+  code=$(oci -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary "@$TMP/manifest" \
+    -o "$TMP/response" -w '%{http_code}' "https://$OCI_HOST/v2/$OCI_REPO/manifests/$(tag "$2" "$3")")
+  [ "$code" = 201 ] || { cat "$TMP/response" >&2; die "$2: uploading the manifest got $code"; }
+}
+
 clear_layer() {
   rm -f "$M/.layer-$1"
   case "$1" in
@@ -132,6 +203,7 @@ pack_layer() {
 # Prints the checksum of what's published, or nothing.
 published() {
   local code
+  [ -z "$OCI" ] || { oci_published "$1" "$2"; return; }
   code=$(curl -sL --connect-timeout 10 -o "$TMP/sum" -w '%{http_code}' "$(url "$1" "$2").sha256" || true)
   case "$code" in
     200) cat "$TMP/sum" ;;
@@ -143,7 +215,12 @@ published() {
 fetch_layer() {  # layer key checksum
   echo "$1: fetching $2"
   local tarball=$TMP/$1.tar.gz
-  curl -fsSL --retry 2 --connect-timeout 10 -o "$tarball" "$(url "$1" "$2")" || die "$1: published, but the download failed"
+  if [ -n "$OCI" ]; then
+    # -L, as the blob is served from storage elsewhere, and curl drops the header on the way there.
+    oci -fL --retry 2 -o "$tarball" "https://$OCI_HOST/v2/$OCI_REPO/blobs/sha256:$3" || die "$1: published, but the download failed"
+  else
+    curl -fsSL --retry 2 --connect-timeout 10 -o "$tarball" "$(url "$1" "$2")" || die "$1: published, but the download failed"
+  fi
   [ "$(sha < "$tarball" | cut -d' ' -f1)" = "$3" ] || die "$1: the download doesn't match its checksum"
   clear_layer "$1"
   tar -xzf "$tarball" -C "$M"
@@ -160,6 +237,10 @@ upload_layer() {  # layer key
   pack_layer "$1" "$tarball"
   sha < "$tarball" | cut -d' ' -f1 > "$tarball.sha256"
   echo "$1: uploading $(du -h "$tarball" | cut -f1)"
+  if [ -n "$OCI" ]; then
+    oci_upload "$tarball" "$1" "$2" "$(cat "$tarball.sha256")"
+    rm -f "$tarball" "$tarball.sha256"; return
+  fi
   # The tarball first, as the checksum is what says a layer is there.
   code=$(put "$tarball" "$(url "$1" "$2")")
   case "$code" in
@@ -204,6 +285,8 @@ case "${1:-}" in
     target=${2:-gems}; below "$target" >/dev/null
     [ -z "$PUBLISH" ] || { [ -n "${KOH_LAYER_USER:-}" ] && [ -n "${KOH_LAYER_TOKEN:-}" ]; } || die "KOH_LAYER_PUBLISH needs KOH_LAYER_USER and KOH_LAYER_TOKEN"
     mkdir -p "$TMP"
+    # Here, as the functions that use it run in subshells, which would each get their own.
+    [ -z "$OCI" ] || oci_token
     for layer in $LAYERS; do
       ensure_layer "$layer"
       [ "$layer" != "$target" ] || break
@@ -212,6 +295,7 @@ case "${1:-}" in
   fetch)
     [ $# = 2 ] || die "usage: $0 fetch <layer>"
     mkdir -p "$TMP"
+    [ -z "$OCI" ] || oci_token
     k=$(key "$2"); sum=$(published "$2" "$k")
     # The key has the compiler and SDK in it, so a moved runner image needs main to run again as well.
     [ -n "$sum" ] || die "$2 $k isn't published. Only a commit whose $2 main has built, on this runner image, can be released."

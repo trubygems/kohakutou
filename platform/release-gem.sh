@@ -1,8 +1,10 @@
 #!/bin/bash
-# Builds the kohakutou gem for a rel-* tag and pushes it to the owner's RubyGems registry on Gitea.
+# Builds the kohakutou gem for a rel-* tag and pushes it to the owner's RubyGems registry: GitHub Packages on GitHub,
+# otherwise Gitea's.
 #
 # usage: release-gem.sh build <tag> <dir>    writes <dir>/kohakutou-<version>.gem, versioned from the tag
-#        release-gem.sh push <dir>           needs PACKAGES_TOKEN, GITHUB_SERVER_URL and GITHUB_REPOSITORY_OWNER
+#        release-gem.sh push <dir>           needs PACKAGES_TOKEN, GITHUB_SERVER_URL and GITHUB_REPOSITORY_OWNER. On GitHub
+#                                            the job token will do, with packages: write
 #
 # rel-0.0.13 makes 0.0.13, so the gem and `koh --version` match the release. The build runs in a pinned Alpine
 # with its Ruby, as the runner has none; files go in and out with docker cp, as kohakutou.yml's do.
@@ -33,16 +35,23 @@ push() {
   [ -n "${PACKAGES_TOKEN:-}" ] || die "PACKAGES_TOKEN is needed to push"
   # The token goes on stdin, as arguments can be read from the process list. The body is the gem itself, as gem push
   # sends it: curl's default form type makes Gitea look for a multipart file.
-  code=$(printf 'header = "Authorization: token %s"\n' "$PACKAGES_TOKEN" |
-    curl -sS -K - --connect-timeout 10 -o /dev/stderr -w '%{http_code}' -X POST \
-      -H 'Content-Type: application/octet-stream' --data-binary "@$gem" \
-      "$GITHUB_SERVER_URL/api/packages/$GITHUB_REPOSITORY_OWNER/rubygems/api/v1/gems")
+  # On GitHub, its RubyGems registry, which takes the job token as gem push's credentials file has it.
+  local auth="token $PACKAGES_TOKEN" url=$GITHUB_SERVER_URL/api/packages/$GITHUB_REPOSITORY_OWNER/rubygems/api/v1/gems
+  if [ "$GITHUB_SERVER_URL" = https://github.com ]; then
+    auth="Bearer $PACKAGES_TOKEN"; url=https://rubygems.pkg.github.com/$GITHUB_REPOSITORY_OWNER/api/v1/gems
+  fi
+  code=$(printf 'header = "Authorization: %s"\n' "$auth" |
+    curl -sS -K - --connect-timeout 10 -o "$dir/response" -w '%{http_code}' -X POST \
+      -H 'Content-Type: application/octet-stream' --data-binary "@$gem" "$url")
+  cat "$dir/response" >&2; echo >&2
   case $code in
-    201) echo "pushed $(basename "$gem")" ;;
+    200|201) echo "pushed $(basename "$gem")" ;;
     # A rerun of the same tag builds the same gem from the same commit.
     409) echo "$(basename "$gem") is already published" ;;
-    *) die "pushing $(basename "$gem") gave HTTP $code" ;;
+    *) grep -qi 'already' "$dir/response" && echo "$(basename "$gem") is already published" ||
+         die "pushing $(basename "$gem") gave HTTP $code" ;;
   esac
+  rm -f "$dir/response"
 }
 
 case ${1:-} in

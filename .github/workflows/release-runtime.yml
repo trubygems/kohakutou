@@ -46,7 +46,8 @@ jobs:
           if-no-files-found: error
 
   windows:
-    runs-on: windows-11-arm
+    # As kohakutou.yml: x64 on GitHub's x64 runner, where its layers were built, and under Prism on Gitea.
+    runs-on: ${{ matrix.arch == 'x64' && startsWith(github.server_url, 'https://github.com') && 'windows-latest' || 'windows-11-arm' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -95,7 +96,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
-      packages: read
+      packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -132,11 +133,11 @@ jobs:
         run: bash platform/linux/release-runtime.sh publish dist "$GITHUB_REF_NAME"
 
       # After the runtimes, so a gem goes out only with a release. Gitea doesn't let a job token write to a user's
-      # packages, so this takes an access token.
+      # packages, so there this takes an access token. On GitHub the job token can, into GitHub Packages.
       - name: Publish the gem
         if: github.event_name == 'push'
         env:
-          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+          PACKAGES_TOKEN: ${{ startsWith(github.server_url, 'https://github.com') && secrets.GITHUB_TOKEN || secrets.PACKAGES_TOKEN }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
         run: |
           bash platform/release-gem.sh build "$GITHUB_REF_NAME" gem

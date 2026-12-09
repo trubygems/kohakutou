@@ -3,7 +3,8 @@
 # from it, which packages an app with no Ruby or compiler.
 #
 # usage: release-runtime.sh collect <dir>             puts them, manifest.json and SHA256SUMS in <dir>
-#        release-runtime.sh publish <dir> <tag>       attaches what's in <dir> to the release on <tag>, made if need be
+#        release-runtime.sh publish <dir> <tag>       attaches what's in <dir> to the release on <tag>, made if need be,
+#                                                     on GitHub with gh, otherwise on Gitea
 #
 # Only a runtime published from main can be released, so collect fails rather than building one. Nothing here runs
 # what it pulls, so one job on either arch can do all of Linux. macOS's files need a Mac to fetch and check them, so
@@ -57,8 +58,34 @@ api() {  # method path [curl args], prints the response. The token goes on stdin
     curl -fsS -K - --connect-timeout 10 -X "$method" "$@" "$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY/$path"
 }
 
+# GitHub, with gh: the same steps as publish below.
+publish_github() {
+  local dir=$1 tag=$2 have file name
+  export GH_TOKEN=$GITHUB_TOKEN GH_REPO=$GITHUB_REPOSITORY
+  if have=$(gh release view "$tag" --json assets -q '.assets[].name' 2>/dev/null); then
+    echo "adding to the existing release for $tag"
+  else
+    # A draft until every file is there, so nobody finds half a release. --verify-tag, as the tag is what was tested.
+    gh release create "$tag" --draft --verify-tag --title "$tag" \
+      --notes "Prebuilt runtimes for Linux, macOS and Windows, and the koh binary that packages an app onto one. See manifest.json for what each one is."
+    have=""
+    # A draft left behind would be picked up by a rerun. It leaves the tag.
+    trap 'gh release delete "$tag" --yes >/dev/null 2>&1 || true' EXIT
+  fi
+  for file in "$dir"/*; do
+    name=$(basename "$file")
+    if printf '%s\n' "$have" | grep -qxF "$name"; then echo "already has $name"; continue; fi
+    echo "uploading $name"
+    gh release upload "$tag" "$file"
+  done
+  gh release edit "$tag" --draft=false >/dev/null
+  trap - EXIT
+  echo "released $tag"
+}
+
 publish() {
   local dir=$1 tag=$2 release created="" file name
+  case "$GITHUB_SERVER_URL" in https://github.com) publish_github "$dir" "$tag"; return ;; esac
   # A release made in Gitea's web UI makes the tag too, so it's already there when this runs. Keep it, and its text.
   if release=$(api GET "releases/tags/$tag" 2>/dev/null); then
     echo "adding to the existing release for $tag"
